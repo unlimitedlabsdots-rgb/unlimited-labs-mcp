@@ -1,7 +1,7 @@
 {
   "project": "ELITE",
   "repository": "https://github.com/unlimitedlabsdots-rgb/unlimited-labs-mcp",
-  "commit": "pending-after-documentation-update",
+  "commit": "57365518353385b2034361b37cc02a27b2527fe5",
   "ci": {
     "workflow": "tests",
     "run_id": "47204465655",
