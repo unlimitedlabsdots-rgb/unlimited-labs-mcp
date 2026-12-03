@@ -31,6 +31,10 @@ En un host MCP por stdio, configura el comando con el entorno anterior. Para ins
 
 `system_capabilities`, `project_inventory`, `project_snapshot`, `verify_hash`, `apk_static_audit`, `apk_reconstruction_gate`, `qa_probe`, `media_route`, `tts_job_spec`, `skill_validate`, `continuous_improvement_check` y `dropbox_call`.
 
+## Pruebas multimedia
+
+`python scripts/integration_media_smoke.py` genera únicamente fixtures efímeros, los concatena con FFmpeg, añade una pista de audio, inspecciona el resultado con ffprobe y verifica vídeo, audio, duración y ruta F1. La prueba no modifica medios del usuario ni afirma que exista un estado editable P1 de Premiere. Ese estado requiere Adobe Premiere, una versión comprobada y una postcondición observable dentro de un fixture real.
+
 ## Dropbox cubierto
 
 Cuenta actual, listado recursivo, búsqueda, metadatos, revisiones, enlaces compartidos, carpetas y archivos de texto. Para binarios grandes se recomienda conservar el Dropbox MCP oficial o un cliente SDK; esta primera versión evita reimplementar cargas por sesiones y deja esa ampliación como módulo compatible.
