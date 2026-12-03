@@ -1,0 +1,42 @@
+{
+  "project": "ELITE",
+  "repository": "https://github.com/unlimitedlabsdots-rgb/unlimited-labs-mcp",
+  "commit": "pending-after-documentation-update",
+  "ci": {
+    "workflow": "tests",
+    "run_id": "47204465655",
+    "url": "https://github.com/unlimitedlabsdots-rgb/unlimited-labs-mcp/actions/runs/47204465655",
+    "status": "success",
+    "pytest": "4 passed",
+    "ffmpeg_installed_in_runner": true,
+    "continuity_gate_executed": true
+  },
+  "local": {
+    "pytest": "4 passed",
+    "media_smoke": "passed",
+    "media_format": "H.264 video + AAC audio",
+    "media_duration_seconds": 2.0,
+    "compileall": "passed",
+    "continuity_truth_status": "probado"
+  },
+  "scope_truth": {
+    "source_available": false,
+    "release_gate": "blocked_without_source",
+    "premiere_editable_state": "not_claimed; P1 requires Adobe Premiere runtime and fixture verification"
+  },
+  "dropbox": {
+    "account": "presidenta.ecoislas@gmail.com",
+    "namespace": "14072451425",
+    "inventory_complete": true,
+    "inventory_path": "/UNLIMITED LABS/ELITE/Unlimited-LABS-MCP",
+    "observed_entries": 21,
+    "last_observed_status_file": "artifacts/STATUS.json"
+  },
+  "openai_connector": {
+    "enabled": true,
+    "minimal_api_probe": "not_available",
+    "reason": "API returned 429: no credits remaining",
+    "secret_logged": false
+  },
+  "generated_at": "2026-12-03T22:16:00+01:00"
+}

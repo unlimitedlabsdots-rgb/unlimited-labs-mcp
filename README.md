@@ -35,6 +35,8 @@ En un host MCP por stdio, configura el comando con el entorno anterior. Para ins
 
 `python scripts/integration_media_smoke.py` genera únicamente fixtures efímeros, los concatena con FFmpeg, añade una pista de audio, inspecciona el resultado con ffprobe y verifica vídeo, audio, duración y ruta F1. La prueba no modifica medios del usuario ni afirma que exista un estado editable P1 de Premiere. Ese estado requiere Adobe Premiere, una versión comprobada y una postcondición observable dentro de un fixture real.
 
+El workflow de GitHub Actions instala explícitamente FFmpeg/ffprobe antes de probar y ejecuta también `python scripts/continuity_check.py`. La ejecución remota de referencia `47204465655` terminó correctamente: `pytest` pasó con 4 pruebas y el gate de continuidad quedó en estado `probado`. El aviso de deprecación de Node.js de las acciones mantenidas por GitHub no afecta al resultado del proyecto y queda registrado como mantenimiento futuro.
+
 ## Dropbox cubierto
 
 Cuenta actual, listado recursivo, búsqueda, metadatos, revisiones, enlaces compartidos, carpetas y archivos de texto. Para binarios grandes se recomienda conservar el Dropbox MCP oficial o un cliente SDK; esta primera versión evita reimplementar cargas por sesiones y deja esa ampliación como módulo compatible.
