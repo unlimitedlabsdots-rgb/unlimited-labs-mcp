@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "unlimited-labs": {
+      "command": "unlimited-labs-mcp",
+      "env": {
+        "UNLIMITED_LABS_WORKSPACE": "/ruta/al/workspace",
+        "UNLIMITED_LABS_STATE_DIR": "/ruta/al/workspace/.unlimited-labs",
+        "DROPBOX_ACCESS_TOKEN": "${DROPBOX_ACCESS_TOKEN}"
+      }
+    }
+  }
+}

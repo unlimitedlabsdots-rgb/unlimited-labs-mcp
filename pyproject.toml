@@ -1,0 +1,15 @@
+[project]
+name = "unlimited-labs-mcp"
+version = "0.1.0"
+description = "MCP coordinador modular para Unlimited LABS: Dropbox, proyectos, media, TTS, skills, APK/Android, QA y mejora continua."
+requires-python = ">=3.11"
+dependencies = ["mcp[cli]>=1.20.0", "httpx>=0.27.0"]
+
+[project.scripts]
+unlimited-labs-mcp = "unlimited_labs_mcp.server:main"
+
+[tool.setuptools.packages.find]
+include = ["unlimited_labs_mcp*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

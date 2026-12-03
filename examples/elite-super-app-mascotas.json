@@ -1,0 +1,17 @@
+{
+  "project_id": "ELITE",
+  "product": "SÚPER APP Mascotas",
+  "cip_root": "/home/ubuntu/projects/elite-83357e1c/CIP-SUPER-APP-MASCOTAS",
+  "source_available": false,
+  "baseline": {
+    "apk": "apk/super-app-mascotas-original-1gb.apk",
+    "bytes": 1159036398,
+    "sha256": "0b4d34d576fec8f376341423b693c56869cdac6b3eb1af9993c8736a567bf4dd",
+    "package": "com.app.superappmascotas",
+    "version": "1.0.0"
+  },
+  "next_allowed_phase": "source-recovery-and-reproducible-build",
+  "continuous_improvement": true,
+  "truth_policy": ["detectado", "probado", "implementado", "publicado", "verificado_en_dispositivo"],
+  "required_gates": ["security", "performance", "quality", "accessibility", "release", "rollback"]
+}

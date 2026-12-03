@@ -1,0 +1,449 @@
+{
+  "path": "/home/ubuntu/projects/elite-83357e1c/CIP-SUPER-APP-MASCOTAS/apk/super-app-mascotas-original-1gb.apk",
+  "bytes": 1159036398,
+  "sha256": "0b4d34d576fec8f376341423b693c56869cdac6b3eb1af9993c8736a567bf4dd",
+  "entries": 1566,
+  "stored_bytes": 1152524548,
+  "largest_entries": [
+    {
+      "name": "assets/knowledge-01.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-02.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-03.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-04.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-05.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-06.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-07.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-08.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-09.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-10.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-11.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-12.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-13.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-14.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-15.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-16.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-17.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-18.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-19.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-20.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-21.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-22.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-23.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-24.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-25.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-26.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-27.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-28.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-29.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    },
+    {
+      "name": "assets/knowledge-30.pack",
+      "bytes": 25165824,
+      "compressed": 25165824
+    }
+  ],
+  "pack_candidates": [
+    {
+      "name": "assets/knowledge-01.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-02.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-03.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-04.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-05.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-06.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-07.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-08.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-09.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-10.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-11.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-12.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-13.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-14.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-15.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-16.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-17.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-18.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-19.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-20.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-21.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-22.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-23.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-24.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-25.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-26.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-27.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-28.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-29.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-30.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-31.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-32.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-33.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-34.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-35.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-36.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-37.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-38.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-39.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-40.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-41.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-42.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-43.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-44.pack",
+      "bytes": 25165824,
+      "compressed": 25165824,
+      "method": 0
+    },
+    {
+      "name": "assets/knowledge-45.pack",
+      "bytes": 5977224,
+      "compressed": 5977224,
+      "method": 0
+    },
+    {
+      "name": "assets/manifest.json",
+      "bytes": 1041,
+      "compressed": 292,
+      "method": 8
+    },
+    {
+      "name": "kotlin-tooling-metadata.json",
+      "bytes": 627,
+      "compressed": 285,
+      "method": 8
+    }
+  ],
+  "findings": [
+    "corpus_offline_masivo",
+    "assets_sin_compresion",
+    "doble_ABI"
+  ],
+  "truth_status": "detectado"
+}
