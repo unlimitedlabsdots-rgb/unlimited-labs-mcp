@@ -38,3 +38,20 @@ def test_skill_validate_uses_fixed_validator_executable():
     assert isinstance(command.elts[3], ast.Call)
     assert isinstance(command.elts[3].func, ast.Name)
     assert command.elts[3].func.id == "str"
+
+def test_no_public_tool_accepts_client_supplied_command_list():
+    source = Path(__file__).parents[1] / "unlimited_labs_mcp" / "server.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not any(
+            isinstance(dec, ast.Call)
+            and isinstance(dec.func, ast.Attribute)
+            and isinstance(dec.func.value, ast.Name)
+            and dec.func.value.id == "mcp"
+            and dec.func.attr == "tool"
+            for dec in node.decorator_list
+        ):
+            continue
+        assert not any(arg.arg in {"command", "cwd"} for arg in node.args.args)
