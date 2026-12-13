@@ -70,6 +70,10 @@ def qa_probe(probe_id: str, cwd: str | None = None) -> dict[str, Any]:
     workdir = str(safe_path(cwd)) if cwd else str(workspace_root())
     if not Path(workdir).is_dir():
         raise ValueError("cwd debe ser un directorio existente dentro del workspace")
+    if probe_id in {"git_status", "git_diff_check"}:
+        current = Path(workdir)
+        if not any((parent / ".git").exists() for parent in (current, *current.parents)):
+            raise ValueError("El probe Git requiere un directorio dentro de un repositorio Git")
     command = probes[probe_id]
     out = run_probe(command, workdir, timeout=30)
     out["truth_status"] = "probado" if out.get("returncode") == 0 else "detectado"
@@ -106,11 +110,13 @@ def continuous_improvement_check(project_path: str) -> dict[str, Any]:
     out=write_json("continuous-improvement.json",data); audit_event({"tool":"continuous_improvement_check","project":data["project"],"report":out}); return result(report=data, report_file=out)
 
 @mcp.tool()
-def dropbox_call(operation: str, path: str = "", query: str = "", recursive: bool = False, content: str = "", dry_run: bool = True) -> dict[str, Any]:
-    """Puerta Dropbox opcional: account/list/search/metadata/revisions/shared_link/create_folder/create_text; mutaciones exigen dry_run=false."""
+def dropbox_call(operation: str, path: str = "", query: str = "", recursive: bool = False, content: str = "", dry_run: bool = True, authorize_mutation: bool = False) -> dict[str, Any]:
+    """Dropbox read-only by default; writes require dry_run=false and explicit authorize_mutation=true."""
     read_ops={"account","list","search","metadata","revisions"}; write_ops={"shared_link","create_folder","create_text"}
     if operation not in read_ops|write_ops: raise ValueError(f"operation debe ser una de {sorted(read_ops|write_ops)}")
-    if operation in write_ops and dry_run: return result(dry_run=True, operation=operation, would_change=True)
+    if operation in write_ops and dry_run: return result(dry_run=True, operation=operation, would_change=True, authorization_required=True)
+    if operation in write_ops and not authorize_mutation:
+        raise PermissionError("Mutación Dropbox bloqueada: requiere authorize_mutation=true además de dry_run=false")
     d=DropboxAdapter()
     if operation=="account": data=d.account()
     elif operation=="list": data=d.list_folder(path,recursive)
