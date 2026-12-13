@@ -20,12 +20,21 @@ def test_public_mcp_surface_does_not_expose_generic_qa_probe():
     assert "qa_probe" not in exposed
     assert "skill_validate" in exposed
 
-def test_skill_validate_uses_fixed_validator_command_not_client_command():
+def test_skill_validate_uses_fixed_validator_executable():
     source = Path(__file__).parents[1] / "unlimited_labs_mcp" / "server.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
     fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "skill_validate")
     calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "run_probe"]
     assert len(calls) == 1
-    call = calls[0]
-    assert isinstance(call.args[0], ast.List)
-    assert all(isinstance(x, ast.Constant) for x in call.args[0].elts)
+    command = calls[0].args[0]
+    assert isinstance(command, ast.List)
+    assert isinstance(command.elts[0], ast.Constant)
+    assert command.elts[0].value == "python3"
+    assert isinstance(command.elts[1], ast.Call)
+    assert isinstance(command.elts[1].func, ast.Name)
+    assert command.elts[1].func.id == "str"
+    assert isinstance(command.elts[2], ast.Constant)
+    assert command.elts[2].value == "--path"
+    assert isinstance(command.elts[3], ast.Call)
+    assert isinstance(command.elts[3].func, ast.Name)
+    assert command.elts[3].func.id == "str"
