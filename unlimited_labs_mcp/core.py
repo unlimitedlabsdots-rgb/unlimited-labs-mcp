@@ -54,11 +54,11 @@ def manifest(path: str | Path) -> dict[str, Any]:
 def audit_event(event: dict[str, Any]) -> None:
     f = state_dir() / "audit.jsonl"
     event = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **event}
-    with f.open("a", encoding="utf-8") as out: out.write(json.dumps(event, ensure_ascii=False) + "\\n")
+    with f.open("a", encoding="utf-8") as out: out.write(json.dumps(event, ensure_ascii=False) + "\n")
 
 def write_json(name: str, data: Any) -> str:
     p = state_dir() / name
-    p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return str(p)
 
 def write_json_exclusive(name: str, data: Any) -> str:
@@ -66,7 +66,7 @@ def write_json_exclusive(name: str, data: Any) -> str:
     if Path(name).name != name or name in {".", ".."}:
         raise ValueError("Nombre de snapshot inválido")
     p = state_dir() / name
-    payload = json.dumps(data, ensure_ascii=False, indent=2) + "\\n"
+    payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as out:
         out.write(payload)
