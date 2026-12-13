@@ -17,7 +17,10 @@ def test_qa_probe_rejects_cwd_outside_workspace(tmp_path, monkeypatch):
 
 def test_snapshot_write_is_create_only(tmp_path, monkeypatch):
     from unlimited_labs_mcp.core import write_json_exclusive
-    monkeypatch.setenv("UNLIMITED_LABS_STATE_DIR", str(tmp_path))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setenv("UNLIMITED_LABS_WORKSPACE", str(workspace))
+    monkeypatch.setenv("UNLIMITED_LABS_STATE_DIR", str(workspace / ".state"))
     first = write_json_exclusive("evidence.json", {"version": 1})
     with pytest.raises(FileExistsError):
         write_json_exclusive("evidence.json", {"version": 2})
@@ -35,3 +38,24 @@ def test_shared_link_rejects_unknown_audience():
     adapter = DropboxAdapter(token="test-token")
     with pytest.raises(ValueError, match="audience debe ser"):
         adapter.shared_link("/private/report.pdf", audience="anyone")
+
+def test_state_dir_rejects_path_outside_workspace(tmp_path, monkeypatch):
+    from unlimited_labs_mcp.core import state_dir
+    workspace = tmp_path / "workspace"
+    outside = tmp_path / "outside"
+    workspace.mkdir()
+    outside.mkdir()
+    monkeypatch.setenv("UNLIMITED_LABS_WORKSPACE", str(workspace))
+    monkeypatch.setenv("UNLIMITED_LABS_STATE_DIR", str(outside))
+    with pytest.raises(ValueError, match="fuera del workspace"):
+        state_dir()
+
+def test_dropbox_mutation_requires_second_authorization():
+    from unlimited_labs_mcp.server import dropbox_call
+    with pytest.raises(PermissionError, match="authorize_mutation=true"):
+        dropbox_call("create_folder", path="/tmp/test", dry_run=False)
+
+def test_git_probe_rejects_non_repository_directory(tmp_path):
+    from unlimited_labs_mcp.server import qa_probe
+    with pytest.raises(ValueError, match="requiere un directorio dentro de un repositorio Git"):
+        qa_probe("git_status", str(tmp_path))
