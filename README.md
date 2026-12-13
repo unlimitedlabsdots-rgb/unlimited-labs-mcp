@@ -1,6 +1,6 @@
 # Unlimited LABS MCP
 
-Servidor MCP coordinador modular para Unlimited LABS. Integra una puerta Dropbox opcional mediante la API oficial v2, inventarios y snapshots con hash, auditoría estática de APK, gates de reconstrucción, rutas de media/Premiere, preparación TTS, validación de skills, QA acotado y mejora continua.
+Servidor MCP coordinador modular para Unlimited LABS. Integra una puerta Dropbox opcional mediante la API oficial v2, inventarios y snapshots con hash, auditoría estática de APK, gates de reconstrucción, rutas de media/Premiere, preparación TTS, validación de skills, mejora continua y control de integridad. La interfaz pública no expone ejecución de comandos arbitrarios.
 
 ## Alcance honesto
 
@@ -29,7 +29,7 @@ En un host MCP por stdio, configura el comando con el entorno anterior. Para ins
 
 ## Herramientas principales
 
-`system_capabilities`, `project_inventory`, `project_snapshot`, `verify_hash`, `apk_static_audit`, `apk_reconstruction_gate`, `qa_probe`, `media_route`, `tts_job_spec`, `skill_validate`, `continuous_improvement_check` y `dropbox_call`.
+`system_capabilities`, `project_inventory`, `project_snapshot`, `verify_hash`, `apk_static_audit`, `apk_reconstruction_gate`, `media_route`, `tts_job_spec`, `skill_validate`, `continuous_improvement_check` y `dropbox_call`.
 
 ## Pruebas multimedia
 
@@ -44,3 +44,7 @@ Cuenta actual, listado recursivo, búsqueda, metadatos, revisiones, enlaces comp
 ## Seguridad y evidencia
 
 Las rutas locales quedan limitadas a `UNLIMITED_LABS_WORKSPACE`. Se registran eventos sin secretos en `.unlimited-labs/audit.jsonl`. Antes de mutar proyectos usa `project_snapshot`; cada release debe añadir SBOM, hash, métricas, pruebas y rollback. Los informes distinguen estado de verdad y no convierten cadenas detectadas en funciones probadas.
+
+## SEC-017 — retirada de qa_probe
+
+La herramienta MCP `qa_probe` se ha retirado de la superficie pública porque aceptaba comandos y directorios de trabajo suministrados por el cliente y los pasaba a `subprocess.run`. Las llamadas internas de propósito fijo de `skill_validate` permanecen separadas. La retirada no demuestra que todos los subprocess del repositorio sean seguros; deben auditarse por separado.
