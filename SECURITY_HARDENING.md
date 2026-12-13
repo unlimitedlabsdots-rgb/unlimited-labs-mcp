@@ -34,3 +34,9 @@ See PR #1: https://github.com/unlimitedlabsdots-rgb/unlimited-labs-mcp/pull/1
 - Complete Dropbox visibility behavior with explicit settings and response verification.
 - Test client migration and MCP schema compatibility.
 - Do not merge or deploy until these gates are satisfied.
+
+## Additional safeguards from independent review
+- Dropbox write operations require both `dry_run=false` and `authorize_mutation=true`; dry-run remains the default. This is an explicit per-call gate, not a substitute for identity/role authorization in multi-user deployments.
+- `UNLIMITED_LABS_STATE_DIR` must resolve inside `UNLIMITED_LABS_WORKSPACE`; paths outside the workspace are rejected.
+- Probe stdout/stderr are redirected to temporary files and only the final 8,000 bytes are returned, avoiding unbounded in-memory capture. Temporary disk consumption is not yet hard-capped and remains a deployment-level resource-control item.
+- Git probes reject directories that are not inside a Git worktree.
