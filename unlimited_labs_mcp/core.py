@@ -1,14 +1,18 @@
 from __future__ import annotations
-import hashlib, json, os, subprocess, time
+import hashlib, json, os, subprocess, tempfile, time
 from pathlib import Path
 from typing import Any
 
 STATUSES = ("detectado", "probado", "implementado", "publicado", "verificado_en_dispositivo")
 
 def state_dir() -> Path:
-    p = Path(os.getenv("UNLIMITED_LABS_STATE_DIR", ".unlimited-labs")).expanduser()
+    root = workspace_root()
+    configured = Path(os.getenv("UNLIMITED_LABS_STATE_DIR", str(root / ".unlimited-labs"))).expanduser()
+    p = configured.resolve()
+    if p != root and root not in p.parents:
+        raise ValueError(f"UNLIMITED_LABS_STATE_DIR fuera del workspace: {p}")
     p.mkdir(parents=True, exist_ok=True)
-    return p.resolve()
+    return p
 
 def workspace_root() -> Path:
     raw = os.getenv("UNLIMITED_LABS_WORKSPACE")
@@ -60,10 +64,26 @@ def write_json_exclusive(name: str, data: Any) -> str:
     return str(p)
 
 def run_probe(command: list[str], cwd: str | None = None, timeout: int = 30) -> dict[str, Any]:
+    # Redirect process output to temporary files: memory use stays bounded even
+    # when a probe emits a very large stdout/stderr stream.
     try:
-        r = subprocess.run(command, cwd=cwd, text=True, capture_output=True, timeout=timeout)
-        return {"command": command, "returncode": r.returncode, "stdout": r.stdout[-8000:], "stderr": r.stderr[-8000:]}
-    except FileNotFoundError:
-        return {"command": command, "returncode": None, "error": "not_found"}
-    except subprocess.TimeoutExpired:
-        return {"command": command, "returncode": None, "error": "timeout"}
+        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+            try:
+                completed = subprocess.run(
+                    command, cwd=cwd, stdin=subprocess.DEVNULL,
+                    stdout=stdout_file, stderr=stderr_file, timeout=timeout,
+                    check=False, close_fds=True,
+                )
+            except FileNotFoundError:
+                return {"command": command, "returncode": None, "error": "not_found"}
+            except subprocess.TimeoutExpired:
+                return {"command": command, "returncode": None, "error": "timeout"}
+            def tail_text(stream):
+                stream.seek(0, os.SEEK_END)
+                size = stream.tell()
+                stream.seek(max(0, size - 8000))
+                return stream.read(8000).decode("utf-8", errors="replace")
+            return {
+                "command": command, "returncode": completed.returncode,
+                "stdout": tail_text(stdout_file), "stderr": tail_text(stderr_file),
+            }
