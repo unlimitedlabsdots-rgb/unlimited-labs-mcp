@@ -17,7 +17,10 @@ def test_qa_probe_rejects_cwd_outside_workspace(tmp_path, monkeypatch):
 
 def test_snapshot_write_is_create_only(tmp_path, monkeypatch):
     from unlimited_labs_mcp.core import write_json_exclusive
-    monkeypatch.setenv("UNLIMITED_LABS_STATE_DIR", str(tmp_path))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setenv("UNLIMITED_LABS_WORKSPACE", str(workspace))
+    monkeypatch.setenv("UNLIMITED_LABS_STATE_DIR", str(workspace / "state"))
     first = write_json_exclusive("evidence.json", {"version": 1})
     with pytest.raises(FileExistsError):
         write_json_exclusive("evidence.json", {"version": 2})
