@@ -1,9 +1,9 @@
 from __future__ import annotations
-import json, os, re, subprocess
+import json, os, re, subprocess, time, uuid
 from pathlib import Path
 from typing import Any
 from mcp.server.mcpserver import MCPServer
-from .core import audit_event, manifest, safe_path, sha256_file, write_json, run_probe, STATUSES, workspace_root
+from .core import audit_event, manifest, safe_path, sha256_file, write_json, write_json_exclusive, run_probe, STATUSES, workspace_root
 from .dropbox_adapter import DropboxAdapter
 
 mcp = MCPServer("Unlimited LABS MCP", version="0.1.0")
@@ -23,7 +23,7 @@ def project_inventory(path: str) -> dict[str, Any]:
 @mcp.tool()
 def project_snapshot(path: str, label: str = "snapshot") -> dict[str, Any]:
     """Guarda un snapshot inmutable lógico (manifest + hash) antes de mutaciones."""
-    data = manifest(path); filename = re.sub(r"[^a-zA-Z0-9_.-]", "_", label) + ".json"; saved = write_json(filename, data)
+    data = manifest(path); clean = re.sub(r"[^a-zA-Z0-9_.-]", "_", label)[:48] or "snapshot"; filename = f"{clean}-{time.time_ns()}-{uuid.uuid4().hex[:12]}.json"; saved = write_json_exclusive(filename, data)
     audit_event({"tool":"project_snapshot", "source":data["path"], "snapshot":saved}); return result(snapshot=saved, manifest=data)
 
 @mcp.tool()
@@ -57,10 +57,28 @@ def apk_reconstruction_gate(source_available: bool, source_path: str | None = No
     return result(source_available=source_available, source_path=source_path, allowed=allowed, blocked=blocked, reason="La APK compilada no permite reconstruir de forma fiable el proyecto fuente." if blocked else "Hay fuente declarada; validar identidad y reproducibilidad antes de mutar.")
 
 @mcp.tool()
-def qa_probe(command: list[str], cwd: str | None = None, destructive: bool = False) -> dict[str, Any]:
-    """Ejecuta una prueba explícita y acotada; no ejecuta comandos destructivos por defecto."""
-    if destructive: raise ValueError("Las pruebas destructivas requieren un flujo de aprobación separado")
-    out=run_probe(command,cwd); out["truth_status"]="probado" if out.get("returncode")==0 else "detectado"; audit_event({"tool":"qa_probe","command":command,"status":out["truth_status"]}); return result(probe=out)
+def qa_probe(probe_id: str, cwd: str | None = None) -> dict[str, Any]:
+    """Ejecuta únicamente probes predefinidos; nunca acepta argv libre del cliente."""
+    probes = {
+        "pytest": ["python3", "-m", "pytest", "-q"],
+        "compileall": ["python3", "-m", "compileall", "-q", "unlimited_labs_mcp", "tests"],
+        "git_status": ["git", "status", "--short"],
+        "git_diff_check": ["git", "diff", "--check"],
+    }
+    if probe_id not in probes:
+        raise ValueError(f"probe_id no permitido; opciones: {sorted(probes)}")
+    workdir = str(safe_path(cwd)) if cwd else str(workspace_root())
+    if not Path(workdir).is_dir():
+        raise ValueError("cwd debe ser un directorio existente dentro del workspace")
+    if probe_id in {"git_status", "git_diff_check"}:
+        current = Path(workdir)
+        if not any((parent / ".git").exists() for parent in (current, *current.parents)):
+            raise ValueError("El probe Git requiere un directorio dentro de un repositorio Git")
+    command = probes[probe_id]
+    out = run_probe(command, workdir, timeout=30)
+    out["truth_status"] = "probado" if out.get("returncode") == 0 else "detectado"
+    audit_event({"tool": "qa_probe", "probe_id": probe_id, "cwd": workdir, "status": out["truth_status"]})
+    return result(probe=out)
 
 @mcp.tool()
 def media_route(durable_state: str, user_requested_premiere: bool = False) -> dict[str, Any]:
@@ -92,11 +110,13 @@ def continuous_improvement_check(project_path: str) -> dict[str, Any]:
     out=write_json("continuous-improvement.json",data); audit_event({"tool":"continuous_improvement_check","project":data["project"],"report":out}); return result(report=data, report_file=out)
 
 @mcp.tool()
-def dropbox_call(operation: str, path: str = "", query: str = "", recursive: bool = False, content: str = "", dry_run: bool = True) -> dict[str, Any]:
-    """Puerta Dropbox opcional: account/list/search/metadata/revisions/shared_link/create_folder/create_text; mutaciones exigen dry_run=false."""
+def dropbox_call(operation: str, path: str = "", query: str = "", recursive: bool = False, content: str = "", dry_run: bool = True, authorize_mutation: bool = False) -> dict[str, Any]:
+    """Dropbox read-only by default; writes require dry_run=false and explicit authorize_mutation=true."""
     read_ops={"account","list","search","metadata","revisions"}; write_ops={"shared_link","create_folder","create_text"}
     if operation not in read_ops|write_ops: raise ValueError(f"operation debe ser una de {sorted(read_ops|write_ops)}")
-    if operation in write_ops and dry_run: return result(dry_run=True, operation=operation, would_change=True)
+    if operation in write_ops and dry_run: return result(dry_run=True, operation=operation, would_change=True, authorization_required=True)
+    if operation in write_ops and not authorize_mutation:
+        raise PermissionError("Mutación Dropbox bloqueada: requiere authorize_mutation=true además de dry_run=false")
     d=DropboxAdapter()
     if operation=="account": data=d.account()
     elif operation=="list": data=d.list_folder(path,recursive)

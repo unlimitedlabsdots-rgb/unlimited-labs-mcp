@@ -20,7 +20,16 @@ class DropboxAdapter:
         return self.call("files/search_v2", {"query": query, "options": {"path": path, "max_results": 100}})
     def metadata(self, path: str): return self.call("files/get_metadata", {"path": path})
     def revisions(self, path: str): return self.call("files/list_revisions", {"path": path, "limit": 100})
-    def shared_link(self, path: str): return self.call("sharing/create_shared_link_with_settings", {"path": path})
+    def shared_link(self, path: str, audience: str = "no_one"):
+        # Fail closed until audience-specific settings and effective permissions
+        # can be verified against Dropbox's response and policy.
+        allowed = {"no_one", "team", "team_and_other"}
+        if audience not in allowed:
+            raise ValueError(f"audience debe ser uno de {sorted(allowed)}")
+        raise RuntimeError(
+            "Creación de enlaces deshabilitada: falta implementar y probar "
+            "requested_visibility explícita y verificación de link_permissions.resolved_visibility."
+        )
     def create_folder(self, path: str): return self.call("files/create_folder_v2", {"path": path, "autorename": False})
     def create_text(self, path: str, content: str):
         h = {**self._headers(), "Dropbox-API-Arg": __import__('json').dumps({"path": path, "mode": "add", "autorename": False, "mute": False}), "Content-Type": "application/octet-stream"}

@@ -39,8 +39,10 @@ El workflow de GitHub Actions instala explícitamente FFmpeg/ffprobe antes de pr
 
 ## Dropbox cubierto
 
-Cuenta actual, listado recursivo, búsqueda, metadatos, revisiones, enlaces compartidos, carpetas y archivos de texto. Para binarios grandes se recomienda conservar el Dropbox MCP oficial o un cliente SDK; esta primera versión evita reimplementar cargas por sesiones y deja esa ampliación como módulo compatible.
+Cuenta actual, listado recursivo, búsqueda, metadatos, revisiones, carpetas y archivos de texto. La creación de enlaces compartidos queda temporalmente deshabilitada por seguridad hasta que el adaptador envíe una audiencia explícita y verifique los permisos efectivos devueltos por Dropbox. Para binarios grandes se recomienda conservar el Dropbox MCP oficial o un cliente SDK; esta primera versión evita reimplementar cargas por sesiones y deja esa ampliación como módulo compatible.
 
 ## Seguridad y evidencia
 
-Las rutas locales quedan limitadas a `UNLIMITED_LABS_WORKSPACE`. Se registran eventos sin secretos en `.unlimited-labs/audit.jsonl`. Antes de mutar proyectos usa `project_snapshot`; cada release debe añadir SBOM, hash, métricas, pruebas y rollback. Los informes distinguen estado de verdad y no convierten cadenas detectadas en funciones probadas.
+Las rutas locales quedan limitadas a `UNLIMITED_LABS_WORKSPACE`. Se registran eventos sin secretos en `.unlimited-labs/audit.jsonl`. `qa_probe` acepta solo los identificadores predefinidos `pytest`, `compileall`, `git_status` y `git_diff_check`; no acepta comandos arbitrarios del cliente y restringe `cwd` al workspace. `project_snapshot` crea archivos únicos con creación exclusiva y no sobrescribe snapshots previos. Antes de mutar proyectos usa `project_snapshot`; cada release debe añadir SBOM, hash, métricas, pruebas y rollback. Los informes distinguen estado de verdad y no convierten cadenas detectadas en funciones probadas.
+
+La firma de `qa_probe` cambió: los clientes deben enviar `probe_id` en lugar de `command` y ya no deben enviar `destructive`. Consulta `SECURITY_HARDENING.md` para el alcance y las limitaciones.
