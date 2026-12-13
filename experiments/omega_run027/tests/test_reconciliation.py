@@ -1,13 +1,15 @@
 import hashlib, sqlite3, tempfile, unittest
 from pathlib import Path
 from reconciliation import Reconciler, Resolution, ReconciliationError, sign_resolution
+
 KEY=b"test-only-secret-do-not-use-in-production"
 KEYS={"op-key-1":("operator-1",KEY)}
 NOW=1_800_000_000
 
 def make_r(**overrides):
     fields=dict(resolution_id="res-1",job_id="job-1",operator_id="operator-1",key_id="op-key-1",decision="CONFIRM_APPLIED",evidence_id="ticket-991",evidence_sha256=hashlib.sha256(b"external receipt").hexdigest(),evidence_source="provider-audit-api",observed_at=NOW-30,issued_at=NOW,signature="")
-    fields.update(overrides); r=Resolution(**fields)
+    fields.update(overrides)
+    r=Resolution(**fields)
     return Resolution(**{**fields,"signature":sign_resolution(r.signed_payload(),KEY)})
 
 class ReconciliationTests(unittest.TestCase):
@@ -33,10 +35,15 @@ class ReconciliationTests(unittest.TestCase):
         r=make_r(); self.assertEqual(self.r.resolve(r,now=NOW),"SUCCEEDED"); self.assertEqual(self.r.resolve(r,now=NOW),"SUCCEEDED")
     def test_same_id_different_payload_rejected(self):
         self.r.resolve(make_r(),now=NOW)
-        with self.assertRaisesRegex(ReconciliationError,"different payload"): self.r.resolve(make_r(decision="KEEP_UNCERTAIN"),now=NOW)
+        with self.assertRaisesRegex(ReconciliationError,"different payload"):
+            self.r.resolve(make_r(decision="KEEP_UNCERTAIN"),now=NOW)
     def test_second_resolution_for_job_rejected(self):
         self.r.resolve(make_r(),now=NOW)
-        with self.assertRaisesRegex(ReconciliationError,"not awaiting"): self.r.resolve(make_r(resolution_id="res-2"),now=NOW)
+        with self.assertRaisesRegex(ReconciliationError,"not awaiting"):
+            self.r.resolve(make_r(resolution_id="res-2"),now=NOW)
+    def test_keep_uncertain_allows_later_new_resolution(self):
+        self.assertEqual(self.r.resolve(make_r(decision="KEEP_UNCERTAIN"),now=NOW),"NEEDS_RECONCILIATION")
+        self.assertEqual(self.r.resolve(make_r(resolution_id="res-2",decision="CONFIRM_APPLIED"),now=NOW),"SUCCEEDED")
     def test_ledger_verifies_and_is_append_only(self):
         self.r.resolve(make_r(),now=NOW); self.assertTrue(self.r.verify_ledger())
         con=sqlite3.connect(self.db)
@@ -47,4 +54,4 @@ class ReconciliationTests(unittest.TestCase):
             self.assertEqual(con.execute("SELECT state FROM jobs WHERE job_id='job-1'").fetchone()[0],"NEEDS_RECONCILIATION")
             self.assertEqual(con.execute("SELECT count(*) FROM resolution_events").fetchone()[0],0)
 
-if __name__=="__main__": unittest.main()
+if __name__=='__main__': unittest.main()
