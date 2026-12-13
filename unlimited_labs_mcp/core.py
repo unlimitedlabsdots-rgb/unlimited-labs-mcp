@@ -46,6 +46,19 @@ def write_json(name: str, data: Any) -> str:
     p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return str(p)
 
+def write_json_exclusive(name: str, data: Any) -> str:
+    """Create a JSON evidence file once; never overwrite an existing snapshot."""
+    if Path(name).name != name or name in {".", ".."}:
+        raise ValueError("Nombre de snapshot inválido")
+    p = state_dir() / name
+    payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        out.write(payload)
+        out.flush()
+        os.fsync(out.fileno())
+    return str(p)
+
 def run_probe(command: list[str], cwd: str | None = None, timeout: int = 30) -> dict[str, Any]:
     try:
         r = subprocess.run(command, cwd=cwd, text=True, capture_output=True, timeout=timeout)
