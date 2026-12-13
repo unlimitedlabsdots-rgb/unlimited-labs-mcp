@@ -59,3 +59,9 @@ def test_git_probe_rejects_non_repository_directory(tmp_path):
     from unlimited_labs_mcp.server import qa_probe
     with pytest.raises(ValueError, match="requiere un directorio dentro de un repositorio Git"):
         qa_probe("git_status", str(tmp_path))
+
+def test_run_probe_bounds_returned_output():
+    from unlimited_labs_mcp.core import run_probe
+    result = run_probe(["python3", "-c", "print('x' * 20000)"])
+    assert result["returncode"] == 0
+    assert len(result["stdout"]) == 8000
