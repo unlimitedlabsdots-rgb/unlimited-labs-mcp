@@ -66,24 +66,23 @@ def write_json_exclusive(name: str, data: Any) -> str:
 def run_probe(command: list[str], cwd: str | None = None, timeout: int = 30) -> dict[str, Any]:
     # Redirect process output to temporary files: memory use stays bounded even
     # when a probe emits a very large stdout/stderr stream.
-    try:
-        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
-            try:
-                completed = subprocess.run(
-                    command, cwd=cwd, stdin=subprocess.DEVNULL,
-                    stdout=stdout_file, stderr=stderr_file, timeout=timeout,
-                    check=False, close_fds=True,
-                )
-            except FileNotFoundError:
-                return {"command": command, "returncode": None, "error": "not_found"}
-            except subprocess.TimeoutExpired:
-                return {"command": command, "returncode": None, "error": "timeout"}
-            def tail_text(stream):
-                stream.seek(0, os.SEEK_END)
-                size = stream.tell()
-                stream.seek(max(0, size - 8000))
-                return stream.read(8000).decode("utf-8", errors="replace")
-            return {
-                "command": command, "returncode": completed.returncode,
-                "stdout": tail_text(stdout_file), "stderr": tail_text(stderr_file),
-            }
+    with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+        try:
+            completed = subprocess.run(
+                command, cwd=cwd, stdin=subprocess.DEVNULL,
+                stdout=stdout_file, stderr=stderr_file, timeout=timeout,
+                check=False, close_fds=True,
+            )
+        except FileNotFoundError:
+            return {"command": command, "returncode": None, "error": "not_found"}
+        except subprocess.TimeoutExpired:
+            return {"command": command, "returncode": None, "error": "timeout"}
+        def tail_text(stream):
+            stream.seek(0, os.SEEK_END)
+            size = stream.tell()
+            stream.seek(max(0, size - 8000))
+            return stream.read(8000).decode("utf-8", errors="replace")
+        return {
+            "command": command, "returncode": completed.returncode,
+            "stdout": tail_text(stdout_file), "stderr": tail_text(stderr_file),
+        }
