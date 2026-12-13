@@ -106,11 +106,17 @@ def continuous_improvement_check(project_path: str) -> dict[str, Any]:
     out=write_json("continuous-improvement.json",data); audit_event({"tool":"continuous_improvement_check","project":data["project"],"report":out}); return result(report=data, report_file=out)
 
 @mcp.tool()
-def dropbox_call(operation: str, path: str = "", query: str = "", recursive: bool = False, content: str = "", dry_run: bool = True) -> dict[str, Any]:
-    """Puerta Dropbox opcional: account/list/search/metadata/revisions/shared_link/create_folder/create_text; mutaciones exigen dry_run=false."""
-    read_ops={"account","list","search","metadata","revisions"}; write_ops={"shared_link","create_folder","create_text"}
-    if operation not in read_ops|write_ops: raise ValueError(f"operation debe ser una de {sorted(read_ops|write_ops)}")
+def dropbox_call(operation: str, path: str = "", query: str = "", recursive: bool = False, content: str = "", dry_run: bool = True, approval_token: str = "") -> dict[str, Any]:
+    """Dropbox read-only por defecto; las mutaciones de carpeta/texto exigen aprobación de entorno separada."""
+    read_ops={"account","list","search","metadata","revisions"}; write_ops={"create_folder","create_text"}
+    if operation not in read_ops|write_ops|{"shared_link"}: raise ValueError(f"operation debe ser una de {sorted(read_ops|write_ops|{'shared_link'})}")
+    if operation == "shared_link":
+        raise PermissionError("shared_link deshabilitado hasta verificar audiencia y permisos efectivos")
     if operation in write_ops and dry_run: return result(dry_run=True, operation=operation, would_change=True)
+    if operation in write_ops:
+        required = os.getenv("UNLIMITED_LABS_DROPBOX_WRITE_APPROVAL", "")
+        if not required or not approval_token or not __import__("hmac").compare_digest(approval_token, required):
+            raise PermissionError("Mutación Dropbox bloqueada: falta aprobación explícita válida del entorno")
     d=DropboxAdapter()
     if operation=="account": data=d.account()
     elif operation=="list": data=d.list_folder(path,recursive)

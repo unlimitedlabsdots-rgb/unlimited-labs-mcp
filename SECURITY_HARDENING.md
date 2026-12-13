@@ -34,3 +34,12 @@ See PR #1: https://github.com/unlimitedlabsdots-rgb/unlimited-labs-mcp/pull/1
 - Complete Dropbox visibility behavior with explicit settings and response verification.
 - Test client migration and MCP schema compatibility.
 - Do not merge or deploy until these gates are satisfied.
+
+## Follow-up — RUN-005 Dropbox mutation authorization
+
+- `dropbox_call` keeps read operations available without mutation approval.
+- `create_folder` and `create_text` remain dry-run by default; real writes require the separately configured `UNLIMITED_LABS_DROPBOX_WRITE_APPROVAL` environment value and an exact matching `approval_token`.
+- `shared_link` is blocked at the MCP boundary as well as in the adapter until explicit visibility and effective permissions can be verified.
+- The approval value is not committed to the repository. Never place a real token in source, tests, CI logs, or issue comments.
+- Regression tests cover missing approval, mismatched approval, approved adapter dispatch, and fail-closed shared links.
+- This is a second authorization gate, not a substitute for route/path allowlists, Dropbox permission checks, or human approval for production-impacting operations.
