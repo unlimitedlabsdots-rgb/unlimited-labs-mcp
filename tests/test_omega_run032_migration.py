@@ -227,6 +227,53 @@ class Run032MigrationTests(unittest.TestCase):
         self.assertIn("custom_effects_resource", indexes)
         conn.close()
 
+    def test_M15_effect_without_highwater_aborts(self):
+        create_v030(self.db)
+        conn = sqlite3.connect(self.db)
+        conn.execute("DELETE FROM highwater")
+        conn.commit()
+        conn.close()
+        with self.assertRaises(MigrationError):
+            self.migrate()
+
+    def test_M16_highwater_behind_effect_fence_aborts(self):
+        create_v030(self.db)
+        conn = sqlite3.connect(self.db)
+        conn.execute("UPDATE highwater SET fence=8 WHERE resource_id='account-A'")
+        conn.commit()
+        conn.close()
+        with self.assertRaises(MigrationError):
+            self.migrate()
+
+    def test_M17_existing_backup_is_never_overwritten(self):
+        create_v030(self.db)
+        self.backup.write_bytes(b"KEEP-ORIGINAL-BACKUP")
+        with self.assertRaises(MigrationError):
+            self.migrate()
+        self.assertEqual(self.backup.read_bytes(), b"KEEP-ORIGINAL-BACKUP")
+        conn = sqlite3.connect(self.db)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM effects").fetchone()[0], 1)
+        conn.close()
+
+    def test_M18_nonpositive_effect_fence_aborts(self):
+        create_v030(self.db)
+        conn = sqlite3.connect(self.db)
+        conn.execute("UPDATE effects SET fence=0")
+        conn.commit()
+        conn.close()
+        with self.assertRaises(MigrationError):
+            self.migrate()
+
+    def test_M19_malformed_payload_hash_aborts(self):
+        create_v030(self.db)
+        conn = sqlite3.connect(self.db)
+        conn.execute("UPDATE effects SET payload_hash='bad'")
+        conn.execute("UPDATE effect_log SET payload_hash='bad'")
+        conn.commit()
+        conn.close()
+        with self.assertRaises(MigrationError):
+            self.migrate()
+
     def test_existing_v2_without_version_marker_is_adopted(self):
         conn = sqlite3.connect(self.db)
         conn.executescript("""
