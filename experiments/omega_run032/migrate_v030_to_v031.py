@@ -59,6 +59,10 @@ def _assert_v2(conn):
     _assert_no_auxiliary_objects(conn)
     if _tables(conn) != {"highwater", "effects", "effect_log", "schema_version"}:
         raise MigrationError("unexpected RUN-031 table set")
+    if [r[1] for r in _cols(conn, "highwater")] != ["resource_id", "fence"]:
+        raise MigrationError("unexpected RUN-031 highwater columns")
+    if [r[1] for r in _cols(conn, "schema_version")] != ["version"]:
+        raise MigrationError("unexpected schema_version columns")
     if [r[1] for r in _cols(conn, "effects")] != [
         "resource_id", "idempotency_key", "payload_hash", "fence", "receipt"
     ]:
@@ -73,6 +77,15 @@ def _assert_v2(conn):
         raise MigrationError("RUN-031 effects primary key is not resource-scoped")
     if [r[1] for r in _cols(conn, "effect_log") if r[5]] != ["seq"]:
         raise MigrationError("unexpected RUN-031 effect_log primary key")
+    required_v2 = {
+        "highwater": {"fence"},
+        "effects": {"resource_id", "idempotency_key", "payload_hash", "fence", "receipt"},
+        "effect_log": {"resource_id", "idempotency_key", "payload_hash", "receipt"},
+        "schema_version": {"version"},
+    }
+    for table, required in required_v2.items():
+        if any(not row[3] for row in _cols(conn, table) if row[1] in required):
+            raise MigrationError(f"RUN-031 {table} has a nullable required column")
     if _unique_sets(conn, "highwater") != {("resource_id",)}:
         raise MigrationError("unexpected RUN-031 highwater uniqueness")
     if _unique_sets(conn, "effects") != {("resource_id", "idempotency_key"), ("receipt",)}:
@@ -99,6 +112,14 @@ def _assert_v030(conn):
         raise MigrationError("unknown RUN-030 effects primary key")
     if [r[1] for r in _cols(conn, "effect_log") if r[5]] != ["seq"]:
         raise MigrationError("unknown RUN-030 effect_log primary key")
+    required_v030 = {
+        "highwater": {"fence"},
+        "effects": {"resource_id", "payload_hash", "fence", "receipt"},
+        "effect_log": {"idempotency_key", "payload_hash", "receipt"},
+    }
+    for table, required in required_v030.items():
+        if any(not row[3] for row in _cols(conn, table) if row[1] in required):
+            raise MigrationError(f"RUN-030 {table} has an unexpected nullable column")
     if _unique_sets(conn, "highwater") != {("resource_id",)}:
         raise MigrationError("unknown RUN-030 highwater uniqueness")
     if _unique_sets(conn, "effects") != {("idempotency_key",)}:
@@ -108,6 +129,29 @@ def _assert_v030(conn):
 
 
 def _validate_rows(conn):
+    integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+    if integrity != "ok":
+        raise MigrationError("SQLite integrity_check failed")
+    invalid = conn.execute("""
+        SELECT
+          (SELECT COUNT(*) FROM highwater
+           WHERE typeof(resource_id)!='text' OR trim(resource_id)=''
+              OR typeof(fence)!='integer' OR fence<=0)
+        + (SELECT COUNT(*) FROM effects
+           WHERE typeof(resource_id)!='text' OR trim(resource_id)=''
+              OR typeof(idempotency_key)!='text' OR trim(idempotency_key)=''
+              OR typeof(payload_hash)!='text' OR length(payload_hash)!=64
+              OR payload_hash GLOB '*[^0-9a-f]*'
+              OR typeof(fence)!='integer' OR fence<=0
+              OR typeof(receipt)!='text' OR trim(receipt)='')
+        + (SELECT COUNT(*) FROM effect_log
+           WHERE typeof(idempotency_key)!='text' OR trim(idempotency_key)=''
+              OR typeof(payload_hash)!='text' OR length(payload_hash)!=64
+              OR payload_hash GLOB '*[^0-9a-f]*'
+              OR typeof(receipt)!='text' OR trim(receipt)='')
+    """).fetchone()[0]
+    if invalid:
+        raise MigrationError("invalid legacy field values; NEEDS_RECONCILIATION")
     counts = (
         conn.execute("SELECT COUNT(*) FROM effects").fetchone()[0],
         conn.execute("SELECT COUNT(*) FROM effect_log").fetchone()[0],
@@ -147,16 +191,29 @@ def migrate_v030_to_v031(db_path, *, backup_path=None, _test_failpoint=None):
     backup_path = str(backup_path or (db_path + ".pre-run032.bak"))
     if os.path.abspath(db_path) == os.path.abspath(backup_path):
         raise MigrationError("backup path must differ from database path")
-    if os.path.exists(backup_path):
-        raise MigrationError("backup already exists; refusing to overwrite")
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    Path(backup_path).parent.mkdir(parents=True, exist_ok=True)
+
+    try:
+        backup_fd = os.open(backup_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(backup_fd)
+    except FileExistsError as exc:
+        raise MigrationError("backup already exists; refusing to overwrite") from exc
 
     conn = _connect(db_path)
-    backup = _connect(backup_path)
     try:
-        conn.backup(backup)
-    finally:
-        backup.close()
+        backup = _connect(backup_path)
+        try:
+            conn.backup(backup)
+        finally:
+            backup.close()
+    except Exception:
+        conn.close()
+        try:
+            os.unlink(backup_path)
+        except OSError:
+            pass
+        raise
 
     try:
         conn.execute("BEGIN IMMEDIATE")
