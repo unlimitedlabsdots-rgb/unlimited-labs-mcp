@@ -1,5 +1,7 @@
 """Regression matrix M0-M14 for the RUN-030 -> RUN-031 migration."""
 import multiprocessing
+import hashlib
+import json
 import os
 import shutil
 import sqlite3
@@ -15,6 +17,8 @@ sys.path.insert(0, str(HERE))
 from migrate_v030_to_v031 import MigrationError, migrate_v030_to_v031
 from receiver import PersistentReceiver, ReceiverError
 
+LEGACY_HASH = hashlib.sha256(json.dumps({"amount": 10}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
 
 def create_v030(path, *, effect=True, log=True, log_hash=None, log_receipt=None):
     conn = sqlite3.connect(path)
@@ -29,11 +33,11 @@ def create_v030(path, *, effect=True, log=True, log_hash=None, log_receipt=None)
     """)
     conn.execute("INSERT INTO highwater VALUES ('account-A', 9)")
     if effect:
-        conn.execute("INSERT INTO effects VALUES ('order-1','account-A','hash-1',9,'rcpt-old')")
+        conn.execute("INSERT INTO effects VALUES ('order-1','account-A',?,9,'rcpt-old')", (LEGACY_HASH,))
     if log:
         conn.execute(
             "INSERT INTO effect_log(idempotency_key,payload_hash,receipt) VALUES (?,?,?)",
-            ("order-1", log_hash or "hash-1", log_receipt or "rcpt-old"),
+            ("order-1", log_hash or LEGACY_HASH, log_receipt or "rcpt-old"),
         )
     conn.commit()
     conn.close()
@@ -73,7 +77,7 @@ class Run032MigrationTests(unittest.TestCase):
         conn = sqlite3.connect(self.db)
         self.assertEqual(conn.execute(
             "SELECT resource_id,idempotency_key,payload_hash,fence,receipt FROM effects"
-        ).fetchone(), ("account-A", "order-1", "hash-1", 9, "rcpt-old"))
+        ).fetchone(), ("account-A", "order-1", LEGACY_HASH, 9, "rcpt-old"))
         self.assertEqual(conn.execute(
             "SELECT seq,resource_id,idempotency_key,payload_hash,receipt FROM effect_log"
         ).fetchone(), (1, "account-A", "order-1", "hash-1", "rcpt-old"))
@@ -122,7 +126,7 @@ class Run032MigrationTests(unittest.TestCase):
         conn.close()
 
     def test_M7_hash_or_receipt_conflict_aborts(self):
-        for bad_hash, bad_receipt in [("wrong-hash", "rcpt-old"), ("hash-1", "wrong-receipt")]:
+        for bad_hash, bad_receipt in [("wrong-hash", "rcpt-old"), (LEGACY_HASH, "wrong-receipt")]:
             db = self.root / (bad_hash + bad_receipt + ".sqlite")
             backup = str(db) + ".bak"
             create_v030(db, log_hash=bad_hash, log_receipt=bad_receipt)
