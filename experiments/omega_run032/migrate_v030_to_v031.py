@@ -55,6 +55,53 @@ def _fingerprint(conn):
     return hashlib.sha256("\n".join(conn.iterdump()).encode()).hexdigest()
 
 
+def _validate_v2_rows(conn):
+    if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+        raise MigrationError("SQLite integrity_check failed")
+    invalid = conn.execute("""
+        SELECT
+          (SELECT COUNT(*) FROM highwater
+           WHERE typeof(resource_id)!='text' OR trim(resource_id)=''
+              OR typeof(fence)!='integer' OR fence<=0)
+        + (SELECT COUNT(*) FROM effects
+           WHERE typeof(resource_id)!='text' OR trim(resource_id)=''
+              OR typeof(idempotency_key)!='text' OR trim(idempotency_key)=''
+              OR typeof(payload_hash)!='text' OR length(payload_hash)!=64
+              OR payload_hash GLOB '*[^0-9a-f]*'
+              OR typeof(fence)!='integer' OR fence<=0
+              OR typeof(receipt)!='text' OR trim(receipt)='')
+        + (SELECT COUNT(*) FROM effect_log
+           WHERE typeof(resource_id)!='text' OR trim(resource_id)=''
+              OR typeof(idempotency_key)!='text' OR trim(idempotency_key)=''
+              OR typeof(payload_hash)!='text' OR length(payload_hash)!=64
+              OR payload_hash GLOB '*[^0-9a-f]*'
+              OR typeof(receipt)!='text' OR trim(receipt)='')
+    """).fetchone()[0]
+    counts = (
+        conn.execute("SELECT COUNT(*) FROM effects").fetchone()[0],
+        conn.execute("SELECT COUNT(*) FROM effect_log").fetchone()[0],
+    )
+    mismatch = conn.execute("""
+        SELECT COUNT(*) FROM effects e
+        LEFT JOIN effect_log l
+          ON l.resource_id=e.resource_id AND l.idempotency_key=e.idempotency_key
+        WHERE l.seq IS NULL OR l.payload_hash!=e.payload_hash OR l.receipt!=e.receipt
+    """).fetchone()[0]
+    orphan = conn.execute("""
+        SELECT COUNT(*) FROM effect_log l
+        LEFT JOIN effects e
+          ON e.resource_id=l.resource_id AND e.idempotency_key=l.idempotency_key
+        WHERE e.resource_id IS NULL
+    """).fetchone()[0]
+    missing_highwater = conn.execute("""
+        SELECT COUNT(*) FROM effects e
+        LEFT JOIN highwater h ON h.resource_id=e.resource_id
+        WHERE h.resource_id IS NULL OR e.fence>h.fence
+    """).fetchone()[0]
+    if invalid or counts[0] != counts[1] or mismatch or orphan or missing_highwater:
+        raise MigrationError("RUN-031 data integrity/fencing invariant failed")
+
+
 def _assert_v2(conn):
     _assert_no_auxiliary_objects(conn)
     if _tables(conn) != {"highwater", "effects", "effect_log", "schema_version"}:
@@ -94,6 +141,7 @@ def _assert_v2(conn):
         raise MigrationError("unexpected RUN-031 effect_log uniqueness")
     if conn.execute("SELECT version FROM schema_version").fetchall() != [(SCHEMA_VERSION,)]:
         raise MigrationError("unsupported or duplicated schema version")
+    _validate_v2_rows(conn)
 
 
 def _assert_v030(conn):
@@ -176,8 +224,13 @@ def _validate_rows(conn):
              + (SELECT COUNT(*) FROM effect_log
                 WHERE idempotency_key IS NULL OR payload_hash IS NULL OR receipt IS NULL)
     """).fetchone()[0]
-    if mismatch or orphan or nulls:
-        raise MigrationError("orphan, null, or conflicting rows; NEEDS_RECONCILIATION")
+    missing_highwater = conn.execute("""
+        SELECT COUNT(*) FROM effects e
+        LEFT JOIN highwater h ON h.resource_id=e.resource_id
+        WHERE h.resource_id IS NULL OR e.fence>h.fence
+    """).fetchone()[0]
+    if mismatch or orphan or nulls or missing_highwater:
+        raise MigrationError("orphan, null, conflicting rows, or invalid highwater; NEEDS_RECONCILIATION")
     return counts[0]
 
 
