@@ -1,0 +1,227 @@
+"""Fail-closed, explicit SQLite migration from OMEGA RUN-030 to RUN-031."""
+from __future__ import annotations
+import hashlib
+import os
+import sqlite3
+from pathlib import Path
+
+SCHEMA_VERSION = 2
+
+
+class MigrationError(RuntimeError):
+    """Unknown or inconsistent database; manual reconciliation is required."""
+
+
+class ConcurrentModificationError(MigrationError):
+    """The database changed after its safety backup was taken."""
+
+
+def _connect(path):
+    conn = sqlite3.connect(path, timeout=30, isolation_level=None)
+    conn.execute("PRAGMA busy_timeout=30000")
+    return conn
+
+
+def _tables(conn):
+    return {r[0] for r in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+    )}
+
+
+def _cols(conn, table):
+    return list(conn.execute(f'PRAGMA table_info("{table}")'))
+
+
+def _fingerprint(conn):
+    return hashlib.sha256("\n".join(conn.iterdump()).encode()).hexdigest()
+
+
+def _assert_v2(conn):
+    if _tables(conn) != {"highwater", "effects", "effect_log", "schema_version"}:
+        raise MigrationError("unexpected RUN-031 table set")
+    if [r[1] for r in _cols(conn, "effects")] != [
+        "resource_id", "idempotency_key", "payload_hash", "fence", "receipt"
+    ]:
+        raise MigrationError("unexpected RUN-031 effects columns")
+    if [r[1] for r in _cols(conn, "effect_log")] != [
+        "seq", "resource_id", "idempotency_key", "payload_hash", "receipt"
+    ]:
+        raise MigrationError("unexpected RUN-031 effect_log columns")
+    if [r[1] for r in sorted(_cols(conn, "effects"), key=lambda x: x[5]) if r[5]] != [
+        "resource_id", "idempotency_key"
+    ]:
+        raise MigrationError("RUN-031 effects primary key is not resource-scoped")
+    if [r[1] for r in _cols(conn, "effect_log") if r[5]] != ["seq"]:
+        raise MigrationError("unexpected RUN-031 effect_log primary key")
+    if conn.execute("SELECT version FROM schema_version").fetchall() != [(SCHEMA_VERSION,)]:
+        raise MigrationError("unsupported or duplicated schema version")
+
+
+def _assert_v030(conn):
+    expected = {
+        "highwater": ["resource_id", "fence"],
+        "effects": ["idempotency_key", "resource_id", "payload_hash", "fence", "receipt"],
+        "effect_log": ["seq", "idempotency_key", "payload_hash", "receipt"],
+    }
+    if _tables(conn) != set(expected):
+        raise MigrationError("database is not a known RUN-030 table set")
+    for table, columns in expected.items():
+        if [r[1] for r in _cols(conn, table)] != columns:
+            raise MigrationError(f"unknown RUN-030 {table} structure")
+    if [r[1] for r in _cols(conn, "effects") if r[5]] != ["idempotency_key"]:
+        raise MigrationError("unknown RUN-030 effects primary key")
+    if [r[1] for r in _cols(conn, "effect_log") if r[5]] != ["seq"]:
+        raise MigrationError("unknown RUN-030 effect_log primary key")
+
+
+def _validate_rows(conn):
+    counts = (
+        conn.execute("SELECT COUNT(*) FROM effects").fetchone()[0],
+        conn.execute("SELECT COUNT(*) FROM effect_log").fetchone()[0],
+    )
+    if counts[0] != counts[1]:
+        raise MigrationError("effects/effect_log count mismatch; NEEDS_RECONCILIATION")
+    mismatch = conn.execute("""
+        SELECT COUNT(*) FROM effects e
+        LEFT JOIN effect_log l ON l.idempotency_key=e.idempotency_key
+        WHERE l.idempotency_key IS NULL
+           OR l.payload_hash != e.payload_hash OR l.receipt != e.receipt
+    """).fetchone()[0]
+    orphan = conn.execute("""
+        SELECT COUNT(*) FROM effect_log l
+        LEFT JOIN effects e ON e.idempotency_key=l.idempotency_key
+        WHERE e.idempotency_key IS NULL
+    """).fetchone()[0]
+    nulls = conn.execute("""
+        SELECT (SELECT COUNT(*) FROM effects
+                WHERE resource_id IS NULL OR idempotency_key IS NULL
+                   OR payload_hash IS NULL OR fence IS NULL OR receipt IS NULL)
+             + (SELECT COUNT(*) FROM effect_log
+                WHERE idempotency_key IS NULL OR payload_hash IS NULL OR receipt IS NULL)
+    """).fetchone()[0]
+    if mismatch or orphan or nulls:
+        raise MigrationError("orphan, null, or conflicting rows; NEEDS_RECONCILIATION")
+    return counts[0]
+
+
+def migrate_v030_to_v031(db_path, *, backup_path=None, _test_failpoint=None):
+    """Back up, lock, validate and atomically migrate a RUN-030 database.
+
+    Unknown/inconsistent data is never guessed, repaired, or deleted. Existing
+    backup paths are never overwritten. Calling this again on v2 is a no-op.
+    """
+    db_path = str(db_path)
+    backup_path = str(backup_path or (db_path + ".pre-run032.bak"))
+    if os.path.abspath(db_path) == os.path.abspath(backup_path):
+        raise MigrationError("backup path must differ from database path")
+    if os.path.exists(backup_path):
+        raise MigrationError("backup already exists; refusing to overwrite")
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+
+    conn = _connect(db_path)
+    backup = _connect(backup_path)
+    try:
+        conn.backup(backup)
+    finally:
+        backup.close()
+
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        names = _tables(conn)
+
+        # A concurrent worker may have completed while this worker made backup.
+        if "schema_version" in names:
+            _assert_v2(conn)
+            conn.execute("COMMIT")
+            os.unlink(backup_path)
+            return {"status": "already_migrated", "schema_version": SCHEMA_VERSION}
+
+        snap = _connect(backup_path)
+        try:
+            if _fingerprint(conn) != _fingerprint(snap):
+                raise ConcurrentModificationError("database changed after backup")
+        finally:
+            snap.close()
+
+        if not names:
+            conn.execute("CREATE TABLE highwater(resource_id TEXT PRIMARY KEY, fence INTEGER NOT NULL CHECK(fence > 0))")
+            conn.execute("""CREATE TABLE effects(
+                resource_id TEXT NOT NULL, idempotency_key TEXT NOT NULL,
+                payload_hash TEXT NOT NULL, fence INTEGER NOT NULL CHECK(fence > 0),
+                receipt TEXT NOT NULL UNIQUE, PRIMARY KEY(resource_id,idempotency_key))""")
+            conn.execute("""CREATE TABLE effect_log(
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, resource_id TEXT NOT NULL,
+                idempotency_key TEXT NOT NULL, payload_hash TEXT NOT NULL,
+                receipt TEXT NOT NULL UNIQUE, UNIQUE(resource_id,idempotency_key))""")
+            conn.execute("CREATE TABLE schema_version(version INTEGER NOT NULL)")
+            conn.execute("INSERT INTO schema_version VALUES (2)")
+            _assert_v2(conn)
+            conn.execute("COMMIT")
+            return {"status": "initialized", "schema_version": SCHEMA_VERSION,
+                    "backup_path": backup_path}
+
+        # Adopt an exact RUN-031 DB created before version markers existed.
+        if names == {"highwater", "effects", "effect_log"} and \
+           [r[1] for r in _cols(conn, "effects")] == [
+               "resource_id", "idempotency_key", "payload_hash", "fence", "receipt"
+           ] and [r[1] for r in _cols(conn, "effect_log")] == [
+               "seq", "resource_id", "idempotency_key", "payload_hash", "receipt"
+           ]:
+            conn.execute("CREATE TABLE schema_version(version INTEGER NOT NULL)")
+            conn.execute("INSERT INTO schema_version VALUES (2)")
+            _assert_v2(conn)
+            conn.execute("COMMIT")
+            return {"status": "adopted_v2", "schema_version": SCHEMA_VERSION,
+                    "backup_path": backup_path}
+
+        _assert_v030(conn)
+        count = _validate_rows(conn)
+        highwater = list(conn.execute(
+            "SELECT resource_id,fence FROM highwater ORDER BY resource_id"
+        ))
+
+        conn.execute("""CREATE TABLE _run032_effects(
+            resource_id TEXT NOT NULL, idempotency_key TEXT NOT NULL,
+            payload_hash TEXT NOT NULL, fence INTEGER NOT NULL CHECK(fence > 0),
+            receipt TEXT NOT NULL UNIQUE, PRIMARY KEY(resource_id,idempotency_key))""")
+        conn.execute("""CREATE TABLE _run032_effect_log(
+            seq INTEGER PRIMARY KEY AUTOINCREMENT, resource_id TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL, payload_hash TEXT NOT NULL,
+            receipt TEXT NOT NULL UNIQUE, UNIQUE(resource_id,idempotency_key))""")
+        conn.execute("""INSERT INTO _run032_effects
+            SELECT resource_id,idempotency_key,payload_hash,fence,receipt FROM effects""")
+        conn.execute("""INSERT INTO _run032_effect_log
+            SELECT l.seq,e.resource_id,l.idempotency_key,l.payload_hash,l.receipt
+            FROM effect_log l JOIN effects e USING(idempotency_key) ORDER BY l.seq""")
+        if _test_failpoint == "after_copy":
+            raise RuntimeError("injected failure after copy")
+        if conn.execute("SELECT COUNT(*) FROM _run032_effects").fetchone()[0] != count:
+            raise MigrationError("effects count verification failed")
+        if conn.execute("SELECT COUNT(*) FROM _run032_effect_log").fetchone()[0] != count:
+            raise MigrationError("effect_log count verification failed")
+        mismatch = conn.execute("""SELECT COUNT(*) FROM _run032_effects e
+            LEFT JOIN _run032_effect_log l
+            ON l.resource_id=e.resource_id AND l.idempotency_key=e.idempotency_key
+            WHERE l.seq IS NULL OR l.payload_hash!=e.payload_hash OR l.receipt!=e.receipt
+        """).fetchone()[0]
+        if mismatch or highwater != list(conn.execute(
+            "SELECT resource_id,fence FROM highwater ORDER BY resource_id"
+        )):
+            raise MigrationError("post-copy verification failed")
+
+        conn.execute("DROP TABLE effect_log")
+        conn.execute("DROP TABLE effects")
+        conn.execute("ALTER TABLE _run032_effects RENAME TO effects")
+        conn.execute("ALTER TABLE _run032_effect_log RENAME TO effect_log")
+        conn.execute("CREATE TABLE schema_version(version INTEGER NOT NULL)")
+        conn.execute("INSERT INTO schema_version VALUES (2)")
+        _assert_v2(conn)
+        conn.execute("COMMIT")
+        return {"status": "migrated", "schema_version": SCHEMA_VERSION,
+                "backup_path": backup_path, "effects": count}
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
