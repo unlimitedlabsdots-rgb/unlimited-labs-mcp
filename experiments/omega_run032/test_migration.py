@@ -213,6 +213,19 @@ class Run032MigrationTests(unittest.TestCase):
         self.assertIn("unexpected", [r[1] for r in conn.execute("PRAGMA table_info(effects)")])
         conn.close()
 
+    def test_unknown_custom_index_aborts_without_dropping_it(self):
+        create_v030(self.db)
+        conn = sqlite3.connect(self.db)
+        conn.execute("CREATE INDEX custom_effects_resource ON effects(resource_id)")
+        conn.commit()
+        conn.close()
+        with self.assertRaises(MigrationError):
+            self.migrate()
+        conn = sqlite3.connect(self.db)
+        indexes = [row[1] for row in conn.execute("PRAGMA index_list(effects)")]
+        self.assertIn("custom_effects_resource", indexes)
+        conn.close()
+
     def test_existing_v2_without_version_marker_is_adopted(self):
         conn = sqlite3.connect(self.db)
         conn.executescript("""
