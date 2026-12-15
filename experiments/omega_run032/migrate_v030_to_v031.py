@@ -32,11 +32,31 @@ def _cols(conn, table):
     return list(conn.execute(f'PRAGMA table_info("{table}")'))
 
 
+def _unique_sets(conn, table):
+    result = set()
+    for row in conn.execute(f'PRAGMA index_list("{table}")'):
+        if row[2]:
+            result.add(tuple(item[2] for item in conn.execute(
+                f'PRAGMA index_info("{row[1]}")'
+            )))
+    return result
+
+
+def _assert_no_auxiliary_objects(conn):
+    objects = conn.execute("""
+        SELECT type,name FROM sqlite_master
+        WHERE type IN ('index','trigger','view') AND name NOT LIKE 'sqlite_%'
+    """).fetchall()
+    if objects:
+        raise MigrationError("unknown custom index, trigger, or view; refusing to discard it")
+
+
 def _fingerprint(conn):
     return hashlib.sha256("\n".join(conn.iterdump()).encode()).hexdigest()
 
 
 def _assert_v2(conn):
+    _assert_no_auxiliary_objects(conn)
     if _tables(conn) != {"highwater", "effects", "effect_log", "schema_version"}:
         raise MigrationError("unexpected RUN-031 table set")
     if [r[1] for r in _cols(conn, "effects")] != [
@@ -53,11 +73,18 @@ def _assert_v2(conn):
         raise MigrationError("RUN-031 effects primary key is not resource-scoped")
     if [r[1] for r in _cols(conn, "effect_log") if r[5]] != ["seq"]:
         raise MigrationError("unexpected RUN-031 effect_log primary key")
+    if _unique_sets(conn, "highwater") != {("resource_id",)}:
+        raise MigrationError("unexpected RUN-031 highwater uniqueness")
+    if _unique_sets(conn, "effects") != {("resource_id", "idempotency_key"), ("receipt",)}:
+        raise MigrationError("unexpected RUN-031 effects uniqueness")
+    if _unique_sets(conn, "effect_log") != {("resource_id", "idempotency_key"), ("receipt",)}:
+        raise MigrationError("unexpected RUN-031 effect_log uniqueness")
     if conn.execute("SELECT version FROM schema_version").fetchall() != [(SCHEMA_VERSION,)]:
         raise MigrationError("unsupported or duplicated schema version")
 
 
 def _assert_v030(conn):
+    _assert_no_auxiliary_objects(conn)
     expected = {
         "highwater": ["resource_id", "fence"],
         "effects": ["idempotency_key", "resource_id", "payload_hash", "fence", "receipt"],
@@ -72,6 +99,12 @@ def _assert_v030(conn):
         raise MigrationError("unknown RUN-030 effects primary key")
     if [r[1] for r in _cols(conn, "effect_log") if r[5]] != ["seq"]:
         raise MigrationError("unknown RUN-030 effect_log primary key")
+    if _unique_sets(conn, "highwater") != {("resource_id",)}:
+        raise MigrationError("unknown RUN-030 highwater uniqueness")
+    if _unique_sets(conn, "effects") != {("idempotency_key",)}:
+        raise MigrationError("unknown RUN-030 effects uniqueness")
+    if _unique_sets(conn, "effect_log") != {("idempotency_key",)}:
+        raise MigrationError("unknown RUN-030 effect_log uniqueness")
 
 
 def _validate_rows(conn):
