@@ -80,7 +80,7 @@ class Run032MigrationTests(unittest.TestCase):
         ).fetchone(), ("account-A", "order-1", LEGACY_HASH, 9, "rcpt-old"))
         self.assertEqual(conn.execute(
             "SELECT seq,resource_id,idempotency_key,payload_hash,receipt FROM effect_log"
-        ).fetchone(), (1, "account-A", "order-1", "hash-1", "rcpt-old"))
+        ).fetchone(), (1, "account-A", "order-1", LEGACY_HASH, "rcpt-old"))
         self.assertEqual(conn.execute("SELECT * FROM highwater").fetchone(), ("account-A", 9))
         conn.close()
 
