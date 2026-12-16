@@ -403,7 +403,7 @@ def test_delivery_fingerprint_conflict_blocks_without_overwrite(tmp_path):
     assert "ACK_RECORDED" not in event_types
 
 
-def test_relevo_pause_cannot_hide_independent_eligible_task(tmp_path):
+def test_relevo_handoff_preserves_independent_eligible_task(tmp_path):
     ledger = PilotLedger(tmp_path / "pilot-turn-pause.sqlite")
     _create(ledger, "BLOCKED-DEPENDENCY")
     _create(ledger, "INDEPENDENT-TASK")
@@ -415,19 +415,20 @@ def test_relevo_pause_cannot_hide_independent_eligible_task(tmp_path):
         now="2026-12-16T03:01:00Z",
     )
     assert ledger.next_eligible_task() == "INDEPENDENT-TASK"
-    before_events = ledger.events()
 
-    with pytest.raises(InvalidTransition):
-        ledger.set_turn_state(
-            "RELEVO EN ESPERA",
-            actor=EXECUTOR,
-            now="2026-12-16T03:02:00Z",
-            impediment="one task blocked",
-            evidence="event:BLOCKED-DEPENDENCY",
-            next_condition="source evidence restored",
-        )
-
-    assert ledger.events() == before_events
+    ledger.set_turn_state(
+        "RELEVO EN ESPERA",
+        actor=EXECUTOR,
+        now="2026-12-16T03:02:00Z",
+        impediment="one task blocked",
+        evidence="event:BLOCKED-DEPENDENCY",
+        next_condition="source evidence restored",
+    )
+    handoff = ledger.events()[-1]
+    assert handoff["event_type"] == "TURN_STATE"
+    assert handoff["payload"]["state"] == "RELEVO EN ESPERA"
+    assert handoff["payload"]["next_eligible_task"] == "INDEPENDENT-TASK"
+    assert ledger.next_eligible_task() == "INDEPENDENT-TASK"
 
 
 def test_objective_cannot_be_declared_complete_with_open_tasks(tmp_path):
