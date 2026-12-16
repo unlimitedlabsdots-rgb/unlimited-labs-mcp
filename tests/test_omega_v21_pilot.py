@@ -55,6 +55,15 @@ def test_cut_after_reservation_resumes_exclusively_with_new_version(tmp_path):
             expires_at="2026-12-16T03:15:00Z",
         )
 
+    with pytest.raises(ReservationHeld):
+        resumed.record_result(
+            "TASK-001",
+            actor=EXECUTOR,
+            fingerprint="expired",
+            evidence="must-not-commit",
+            now="2026-12-16T03:11:00Z",
+        )
+
     second_version = resumed.reserve(
         "TASK-001",
         actor=CUSTODIAN,
