@@ -71,6 +71,12 @@ def _assert_known_table_ddl(conn, table, *, allow_fence_check=False):
             raise MigrationError(f"unexpected default or generated column in {table}")
 
 
+def _assert_column_types(conn, table, expected):
+    actual = [(row[1], (row[2] or "").upper()) for row in _cols(conn, table)]
+    if actual != expected:
+        raise MigrationError(f"unexpected column types in {table}")
+
+
 def _unique_sets(conn, table):
     result = set()
     for row in conn.execute(f'PRAGMA index_list("{table}")'):
@@ -167,6 +173,20 @@ def _assert_v2(conn):
         _assert_known_table_ddl(
             conn, table, allow_fence_check=table in {"highwater", "effects"}
         )
+    expected_types_v2 = {
+        "highwater": [("resource_id", "TEXT"), ("fence", "INTEGER")],
+        "effects": [
+            ("resource_id", "TEXT"), ("idempotency_key", "TEXT"),
+            ("payload_hash", "TEXT"), ("fence", "INTEGER"), ("receipt", "TEXT"),
+        ],
+        "effect_log": [
+            ("seq", "INTEGER"), ("resource_id", "TEXT"),
+            ("idempotency_key", "TEXT"), ("payload_hash", "TEXT"), ("receipt", "TEXT"),
+        ],
+        "schema_version": [("version", "INTEGER")],
+    }
+    for table, expected in expected_types_v2.items():
+        _assert_column_types(conn, table, expected)
     required_v2 = {
         "highwater": {"fence"},
         "effects": {"resource_id", "idempotency_key", "payload_hash", "fence", "receipt"},
@@ -205,6 +225,19 @@ def _assert_v030(conn):
         raise MigrationError("unknown RUN-030 effect_log primary key")
     for table in ("highwater", "effects", "effect_log"):
         _assert_known_table_ddl(conn, table)
+    expected_types_v030 = {
+        "highwater": [("resource_id", "TEXT"), ("fence", "INTEGER")],
+        "effects": [
+            ("idempotency_key", "TEXT"), ("resource_id", "TEXT"),
+            ("payload_hash", "TEXT"), ("fence", "INTEGER"), ("receipt", "TEXT"),
+        ],
+        "effect_log": [
+            ("seq", "INTEGER"), ("idempotency_key", "TEXT"),
+            ("payload_hash", "TEXT"), ("receipt", "TEXT"),
+        ],
+    }
+    for table, expected in expected_types_v030.items():
+        _assert_column_types(conn, table, expected)
     required_v030 = {
         "highwater": {"fence"},
         "effects": {"resource_id", "payload_hash", "fence", "receipt"},
