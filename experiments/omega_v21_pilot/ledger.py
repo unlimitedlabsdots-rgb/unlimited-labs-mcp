@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -95,10 +96,17 @@ class PilotLedger:
     """Durable local ledger for a bounded, three-scenario pilot."""
 
     def __init__(self, db_path: str | Path) -> None:
-        self.db_path = str(db_path)
-        if self.db_path == ":memory:":
+        requested_path = Path(db_path).expanduser()
+        if str(db_path) == ":memory:":
             raise ValueError("pilot ledger requires a temporary file so checkpoints survive reopening")
-        Path(self.db_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+        resolved_path = requested_path.resolve()
+        temp_root = Path(tempfile.gettempdir()).resolve()
+        try:
+            resolved_path.relative_to(temp_root)
+        except ValueError as exc:
+            raise ValueError("pilot ledger must be stored under the system temporary directory") from exc
+        self.db_path = str(resolved_path)
+        Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as conn:
             conn.executescript(
                 """
