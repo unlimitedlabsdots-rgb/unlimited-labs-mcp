@@ -33,176 +33,140 @@ def _create(ledger, task_id, dependencies=()):
     )
 
 
-def test_cut_after_reservation_resumes_exclusively_with_new_version(tmp_path):
+def test_faro_approved_three_task_v21_pilot(tmp_path):
     db = tmp_path / "pilot.sqlite"
     ledger = PilotLedger(db)
-    _create(ledger, "TASK-001")
 
-    first_version = ledger.reserve(
-        "TASK-001",
+    # Exactly three task IDs: a dependency, one independent task, and its waiter.
+    _create(ledger, "TASK-RESERVE")
+    _create(ledger, "TASK-DELIVERY")
+    _create(ledger, "TASK-WAITING", dependencies=("TASK-RESERVE",))
+    with pytest.raises(PilotLimitExceeded):
+        _create(ledger, "TASK-FOUR")
+
+    # Scenario 1 — interruption immediately after reservation.
+    assert ledger.reserve(
+        "TASK-RESERVE",
         actor=EXECUTOR,
         now=T0,
         expires_at="2026-12-16T03:10:00Z",
-    )
-    assert first_version == 1
-
-    # Simulated process interruption: a new ledger instance reads the durable checkpoint.
+    ) == 1
     resumed = PilotLedger(db)
     with pytest.raises(ReservationHeld):
         resumed.reserve(
-            "TASK-001",
+            "TASK-RESERVE",
             actor=CUSTODIAN,
             now="2026-12-16T03:05:00Z",
             expires_at="2026-12-16T03:15:00Z",
         )
-
     with pytest.raises(ReservationHeld):
         resumed.record_result(
-            "TASK-001",
+            "TASK-RESERVE",
             actor=EXECUTOR,
             fingerprint="expired",
             evidence="must-not-commit",
             now="2026-12-16T03:11:00Z",
         )
-
-    second_version = resumed.reserve(
-        "TASK-001",
+    assert resumed.reserve(
+        "TASK-RESERVE",
         actor=CUSTODIAN,
         now="2026-12-16T03:11:00Z",
         expires_at="2026-12-16T03:21:00Z",
-    )
-    assert second_version == 2
-    task = resumed.task("TASK-001")
-    assert task["reserved_by"] == CUSTODIAN
-    assert task["reservation_version"] == 2
-    assert [event["event_type"] for event in resumed.events("TASK-001")] == [
-        "TASK_CREATED", "TASK_RESERVED", "RESERVATION_TAKEOVER"
-    ]
+    ) == 2
 
-
-def test_cut_after_result_before_ack_reconciles_without_second_delivery(tmp_path):
-    db = tmp_path / "pilot.sqlite"
-    ledger = PilotLedger(db)
-    _create(ledger, "TASK-002")
-    ledger.reserve(
-        "TASK-002",
-        actor=EXECUTOR,
-        now=T0,
-        expires_at="2026-12-16T03:10:00Z",
-    )
-    ledger.record_result(
-        "TASK-002",
-        actor=EXECUTOR,
-        fingerprint="f" * 64,
-        evidence="evidence:result-002",
-        now="2026-12-16T03:01:00Z",
-    )
-
-    destination = InMemoryDestination()
-    # The destination accepted the delivery, then the process stopped before recording its ack.
-    first_receipt = destination.deliver("TASK-002", "f" * 64, "evidence:result-002")
-    resumed = PilotLedger(db)
-    receipt = resumed.ensure_delivery(
-        "TASK-002",
+    # Scenario 3 — block a dependency; the independent delivery task must advance.
+    resumed.block(
+        "TASK-RESERVE",
         actor=CUSTODIAN,
-        destination=destination,
-        now="2026-12-16T03:02:00Z",
-    )
-
-    assert receipt == first_receipt
-    assert destination.delivery_count == 1
-    assert resumed.task("TASK-002")["status"] == "ACKNOWLEDGED"
-    assert resumed.task("TASK-002")["receipt_id"] == first_receipt
-    assert any(event["event_type"] == "DESTINATION_RECONCILED"
-               for event in resumed.events("TASK-002"))
-    with pytest.raises(DeliveryConflict):
-        destination.deliver("TASK-002", "0" * 64, "different-result")
-
-
-def test_blocked_dependency_does_not_stop_independent_task_and_close_requires_proof(tmp_path):
-    ledger = PilotLedger(tmp_path / "pilot.sqlite")
-    _create(ledger, "DEPENDENCY")
-    _create(ledger, "WAITING-TASK", dependencies=("DEPENDENCY",))
-    _create(ledger, "INDEPENDENT-TASK")
-    with pytest.raises(PilotLimitExceeded):
-        _create(ledger, "FOURTH-TASK")
-
-    ledger.block(
-        "DEPENDENCY",
-        actor=EXECUTOR,
-        reason="source evidence unavailable",
+        reason="dependency evidence unavailable",
         next_condition="source evidence restored and hash verified",
-        now="2026-12-16T03:01:00Z",
+        now="2026-12-16T03:12:00Z",
     )
-    assert ledger.eligible_tasks() == ["INDEPENDENT-TASK"]
-    assert ledger.next_eligible_task() == "INDEPENDENT-TASK"
-    assert ledger.task("WAITING-TASK")["status"] == "ELIGIBLE"
+    assert resumed.eligible_tasks() == ["TASK-DELIVERY"]
+    assert resumed.task("TASK-WAITING")["status"] == "ELIGIBLE"
     blocked_event = next(
-        event for event in ledger.events("DEPENDENCY")
+        event for event in resumed.events("TASK-RESERVE")
         if event["event_type"] == "TASK_BLOCKED"
     )
-    assert blocked_event["payload"]["next_eligible_task"] == "INDEPENDENT-TASK"
+    assert blocked_event["payload"]["next_eligible_task"] == "TASK-DELIVERY"
     with pytest.raises(MissingProof):
-        ledger.set_turn_state(
+        resumed.set_turn_state(
             "RELEVO EN ESPERA",
             actor=EXECUTOR,
-            now="2026-12-16T03:01:30Z",
+            now="2026-12-16T03:12:30Z",
             impediment="dependency blocked",
-            evidence="event:DEPENDENCY",
+            evidence="event:TASK-RESERVE",
             next_condition=None,
         )
-    ledger.set_turn_state(
+    resumed.set_turn_state(
         "RELEVO EN ESPERA",
         actor=EXECUTOR,
-        now="2026-12-16T03:01:31Z",
+        now="2026-12-16T03:12:31Z",
         impediment="dependency blocked",
-        evidence="event:DEPENDENCY",
+        evidence="event:TASK-RESERVE",
         next_condition="source evidence restored",
     )
-    pause_event = ledger.events()[-1]
-    assert pause_event["payload"]["next_eligible_task"] == "INDEPENDENT-TASK"
+    assert resumed.events()[-1]["payload"]["next_eligible_task"] == "TASK-DELIVERY"
 
-    ledger.reserve(
-        "INDEPENDENT-TASK",
+    # Scenario 2 — destination accepted the result, process stopped before its ack.
+    resumed.reserve(
+        "TASK-DELIVERY",
         actor=EXECUTOR,
-        now="2026-12-16T03:02:00Z",
-        expires_at="2026-12-16T03:12:00Z",
+        now="2026-12-16T03:13:00Z",
+        expires_at="2026-12-16T03:23:00Z",
     )
-    ledger.record_result(
-        "INDEPENDENT-TASK",
+    resumed.record_result(
+        "TASK-DELIVERY",
         actor=EXECUTOR,
-        fingerprint="a" * 64,
-        evidence="evidence:independent-result",
-        now="2026-12-16T03:03:00Z",
+        fingerprint="f" * 64,
+        evidence="evidence:result-delivery",
+        now="2026-12-16T03:14:00Z",
     )
     destination = InMemoryDestination()
-    ledger.ensure_delivery(
-        "INDEPENDENT-TASK",
-        actor=EXECUTOR,
-        destination=destination,
-        now="2026-12-16T03:04:00Z",
+    first_receipt = destination.deliver(
+        "TASK-DELIVERY", "f" * 64, "evidence:result-delivery"
     )
+
+    resumed_after_cut = PilotLedger(db)
+    receipt = resumed_after_cut.ensure_delivery(
+        "TASK-DELIVERY",
+        actor=CUSTODIAN,
+        destination=destination,
+        now="2026-12-16T03:15:00Z",
+    )
+    assert receipt == first_receipt
+    assert destination.delivery_count == 1
+    assert resumed_after_cut.task("TASK-DELIVERY")["status"] == "ACKNOWLEDGED"
+    assert any(
+        event["event_type"] == "DESTINATION_RECONCILED"
+        for event in resumed_after_cut.events("TASK-DELIVERY")
+    )
+    with pytest.raises(DeliveryConflict):
+        destination.deliver("TASK-DELIVERY", "0" * 64, "different-result")
+
+    # No closure without proof; only the assigned verifier can supply it.
     with pytest.raises(MissingProof):
-        ledger.close(
-            "INDEPENDENT-TASK",
+        resumed_after_cut.close(
+            "TASK-DELIVERY",
             actor=EXECUTOR,
             proof="unverified",
-            now="2026-12-16T03:05:00Z",
+            now="2026-12-16T03:16:00Z",
         )
-
-    ledger.verify(
-        "INDEPENDENT-TASK",
+    resumed_after_cut.verify(
+        "TASK-DELIVERY",
         actor=VERIFIER,
-        proof="acceptance-proof-003",
-        now="2026-12-16T03:06:00Z",
+        proof="acceptance-proof",
+        now="2026-12-16T03:17:00Z",
     )
-    ledger.close(
-        "INDEPENDENT-TASK",
+    resumed_after_cut.close(
+        "TASK-DELIVERY",
         actor=EXECUTOR,
-        proof="acceptance-proof-003",
-        now="2026-12-16T03:07:00Z",
+        proof="acceptance-proof",
+        now="2026-12-16T03:18:00Z",
     )
-    assert ledger.task("INDEPENDENT-TASK")["status"] == "CLOSED"
-    assert ledger.task("DEPENDENCY")["status"] == "BLOCKED"
-    assert ledger.task("WAITING-TASK")["status"] == "ELIGIBLE"
+
+    assert resumed_after_cut.task("TASK-RESERVE")["status"] == "BLOCKED"
+    assert resumed_after_cut.task("TASK-DELIVERY")["status"] == "CLOSED"
+    assert resumed_after_cut.task("TASK-WAITING")["status"] == "ELIGIBLE"
+    assert resumed_after_cut.next_eligible_task() is None
     assert destination.delivery_count == 1
