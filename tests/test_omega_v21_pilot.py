@@ -735,3 +735,65 @@ def test_turn_state_event_records_state_and_post_transition_eligibility(tmp_path
     assert paused["payload"]["evidence"] == "event:TASK_RESERVED"
     assert paused["payload"]["next_condition"] == "custodian reviews the reserved task"
     assert paused["payload"]["next_eligible_task"] is None
+
+
+def test_next_eligible_projection_tracks_dependency_resolution_across_states(tmp_path):
+    ledger = PilotLedger(tmp_path / "pilot-eligibility-projection.sqlite")
+    _create(ledger, "TASK-A")
+    _create(ledger, "TASK-WAITING", dependencies=("TASK-A",))
+    _create(ledger, "TASK-Z")
+
+    created_waiting = ledger.events("TASK-WAITING")[0]
+    assert created_waiting["payload"]["next_eligible_task"] == "TASK-A"
+
+    ledger.reserve(
+        "TASK-A", actor=EXECUTOR, now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    reserved = next(
+        item for item in ledger.events("TASK-A")
+        if item["event_type"] == "TASK_RESERVED"
+    )
+    assert reserved["payload"]["next_eligible_task"] == "TASK-Z"
+
+    ledger.record_result(
+        "TASK-A", actor=EXECUTOR, fingerprint="e" * 64,
+        evidence="evidence:eligibility-projection", now="2026-12-16T03:01:00Z",
+    )
+    recorded = next(
+        item for item in ledger.events("TASK-A")
+        if item["event_type"] == "RESULT_RECORDED"
+    )
+    assert recorded["payload"]["next_eligible_task"] == "TASK-Z"
+
+    destination = InMemoryDestination()
+    ledger.ensure_delivery(
+        "TASK-A", actor=EXECUTOR, destination=destination,
+        now="2026-12-16T03:02:00Z",
+    )
+    delivered = next(
+        item for item in ledger.events("TASK-A")
+        if item["event_type"] == "DESTINATION_DELIVERED"
+    )
+    assert delivered["payload"]["next_eligible_task"] == "TASK-Z"
+
+    ledger.verify(
+        "TASK-A", actor=VERIFIER, proof="eligibility-proof",
+        now="2026-12-16T03:03:00Z",
+    )
+    verified = next(
+        item for item in ledger.events("TASK-A")
+        if item["event_type"] == "ACCEPTANCE_VERIFIED"
+    )
+    assert verified["payload"]["next_eligible_task"] == "TASK-WAITING"
+
+    ledger.close(
+        "TASK-A", actor=EXECUTOR, proof="eligibility-proof",
+        now="2026-12-16T03:04:00Z",
+    )
+    closed = next(
+        item for item in ledger.events("TASK-A")
+        if item["event_type"] == "TASK_CLOSED"
+    )
+    assert closed["payload"]["next_eligible_task"] == "TASK-WAITING"
+    assert ledger.eligible_tasks() == ["TASK-WAITING", "TASK-Z"]
