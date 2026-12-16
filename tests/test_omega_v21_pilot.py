@@ -812,3 +812,76 @@ def test_invalid_receipt_audit_failure_reconciles_on_retry(tmp_path):
     assert final_events.count("ACK_RECORDED") == 1
     assert final_events.count("DESTINATION_DELIVERED") == 0
     assert final_events.count("DELIVERY_RECEIPT_INVALID") == 0
+
+
+
+def test_concurrent_custodians_deliver_only_once(tmp_path):
+    db = tmp_path / "pilot-concurrent-delivery.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-CONCURRENT-DELIVERY")
+    ledger.reserve(
+        "TASK-CONCURRENT-DELIVERY",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    ledger.record_result(
+        "TASK-CONCURRENT-DELIVERY",
+        actor=EXECUTOR,
+        fingerprint="4" * 64,
+        evidence="evidence:concurrent-delivery",
+        now="2026-12-16T03:01:00Z",
+    )
+
+    class SlowDestination(InMemoryDestination):
+        def __init__(self):
+            super().__init__()
+            self.entered = threading.Event()
+            self.release = threading.Event()
+
+        def deliver(self, task_id, fingerprint, payload):
+            self.entered.set()
+            assert self.release.wait(5), "test did not release the destination"
+            return super().deliver(task_id, fingerprint, payload)
+
+    destination = SlowDestination()
+    start = threading.Barrier(2)
+    results = []
+    errors = []
+
+    def reconcile():
+        start.wait()
+        try:
+            results.append(
+                ledger.ensure_delivery(
+                    "TASK-CONCURRENT-DELIVERY",
+                    actor=CUSTODIAN,
+                    destination=destination,
+                    now="2026-12-16T03:02:00Z",
+                )
+            )
+        except Exception as exc:
+            errors.append(exc)
+
+    first = threading.Thread(target=reconcile)
+    second = threading.Thread(target=reconcile)
+    first.start()
+    second.start()
+    assert destination.entered.wait(3), "neither custodian reached delivery"
+    destination.release.set()
+    first.join(5)
+    second.join(5)
+
+    assert not first.is_alive()
+    assert not second.is_alive()
+    assert len(results) == 1
+    assert len(errors) == 1
+    assert isinstance(errors[0], InvalidTransition)
+    assert ledger.task("TASK-CONCURRENT-DELIVERY")["status"] == "ACKNOWLEDGED"
+    assert ledger.task("TASK-CONCURRENT-DELIVERY")["receipt_id"] == results[0]
+    assert destination.delivery_count == 1
+    event_types = [
+        event["event_type"] for event in ledger.events("TASK-CONCURRENT-DELIVERY")
+    ]
+    assert event_types.count("DESTINATION_DELIVERED") == 1
+    assert event_types.count("ACK_RECORDED") == 1
