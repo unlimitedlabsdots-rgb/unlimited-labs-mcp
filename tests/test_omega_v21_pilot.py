@@ -481,3 +481,58 @@ def test_failed_event_append_rolls_back_task_state_atomically(tmp_path, monkeypa
     assert [event["event_type"] for event in resumed.events("TASK-ATOMIC")] == [
         "TASK_CREATED"
     ]
+
+
+def test_task_block_event_matches_materialized_block_condition(tmp_path):
+    ledger = PilotLedger(tmp_path / "pilot-block-event-projection.sqlite")
+    _create(ledger, "TASK-BLOCK-PROJECTION")
+    ledger.block(
+        "TASK-BLOCK-PROJECTION",
+        actor=EXECUTOR,
+        reason="source unavailable",
+        next_condition="source restored and hash verified",
+        now="2026-12-16T03:01:00Z",
+    )
+    task = ledger.task("TASK-BLOCK-PROJECTION")
+    event = next(
+        item for item in ledger.events("TASK-BLOCK-PROJECTION")
+        if item["event_type"] == "TASK_BLOCKED"
+    )
+    assert event["payload"]["reason"] == task["blocker"]
+    assert event["payload"]["next_condition"] == task["next_condition"]
+
+
+def test_delivery_conflict_event_matches_materialized_next_condition(tmp_path):
+    ledger = PilotLedger(tmp_path / "pilot-conflict-event-projection.sqlite")
+    task_id = "TASK-CONFLICT-PROJECTION"
+    _create(ledger, task_id)
+    ledger.reserve(
+        task_id,
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    expected_fingerprint = "a" * 64
+    ledger.record_result(
+        task_id,
+        actor=EXECUTOR,
+        fingerprint=expected_fingerprint,
+        evidence="evidence:expected",
+        now="2026-12-16T03:01:00Z",
+    )
+    destination = InMemoryDestination()
+    destination.deliver(task_id, "b" * 64, "evidence:conflicting")
+    with pytest.raises(DeliveryConflict):
+        ledger.ensure_delivery(
+            task_id,
+            actor=CUSTODIAN,
+            destination=destination,
+            now="2026-12-16T03:02:00Z",
+        )
+
+    task = ledger.task(task_id)
+    event = next(
+        item for item in ledger.events(task_id)
+        if item["event_type"] == "DELIVERY_CONFLICT"
+    )
+    assert event["payload"]["next_condition"] == task["next_condition"]
