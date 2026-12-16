@@ -9,6 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from experiments.omega_v21_pilot.ledger import (
     DeliveryConflict,
+    InvalidTransition,
     InMemoryDestination,
     MissingProof,
     PilotLedger,
@@ -431,3 +432,138 @@ def test_delivery_conflict_is_fail_closed_and_rollback_safe(tmp_path):
     assert final_events.count("DELIVERY_CONFLICT") == 1
     assert "ACK_RECORDED" not in final_events
     assert "DESTINATION_DELIVERED" not in final_events
+
+
+
+def test_acknowledged_delivery_cannot_be_replayed(tmp_path):
+    db = tmp_path / "pilot-terminal-ack.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-TERMINAL-ACK")
+    ledger.reserve(
+        "TASK-TERMINAL-ACK",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    ledger.record_result(
+        "TASK-TERMINAL-ACK",
+        actor=EXECUTOR,
+        fingerprint="c" * 64,
+        evidence="evidence:terminal-ack",
+        now="2026-12-16T03:01:00Z",
+    )
+    destination = InMemoryDestination()
+    receipt = ledger.ensure_delivery(
+        "TASK-TERMINAL-ACK",
+        actor=CUSTODIAN,
+        destination=destination,
+        now="2026-12-16T03:02:00Z",
+    )
+    events_before = ledger.events("TASK-TERMINAL-ACK")
+
+    with pytest.raises(InvalidTransition, match="cannot reconcile delivery in state ACKNOWLEDGED"):
+        ledger.ensure_delivery(
+            "TASK-TERMINAL-ACK",
+            actor=CUSTODIAN,
+            destination=destination,
+            now="2026-12-16T03:03:00Z",
+        )
+
+    assert ledger.task("TASK-TERMINAL-ACK")["status"] == "ACKNOWLEDGED"
+    assert ledger.task("TASK-TERMINAL-ACK")["receipt_id"] == receipt
+    assert destination.delivery_count == 1
+    assert ledger.events("TASK-TERMINAL-ACK") == events_before
+    assert sum(e["event_type"] == "ACK_RECORDED" for e in events_before) == 1
+    assert sum(e["event_type"] == "DESTINATION_DELIVERED" for e in events_before) == 1
+
+
+def test_verifier_cannot_trigger_delivery_or_acknowledgement(tmp_path):
+    db = tmp_path / "pilot-unauthorized-delivery.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-UNAUTHORIZED-DELIVERY")
+    ledger.reserve(
+        "TASK-UNAUTHORIZED-DELIVERY",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    ledger.record_result(
+        "TASK-UNAUTHORIZED-DELIVERY",
+        actor=EXECUTOR,
+        fingerprint="d" * 64,
+        evidence="evidence:unauthorized-delivery",
+        now="2026-12-16T03:01:00Z",
+    )
+    destination = InMemoryDestination()
+    events_before = ledger.events("TASK-UNAUTHORIZED-DELIVERY")
+
+    with pytest.raises(UnauthorizedActor):
+        ledger.ensure_delivery(
+            "TASK-UNAUTHORIZED-DELIVERY",
+            actor=VERIFIER,
+            destination=destination,
+            now="2026-12-16T03:02:00Z",
+        )
+
+    assert ledger.task("TASK-UNAUTHORIZED-DELIVERY")["status"] == "RESULT_PENDING_ACK"
+    assert destination.delivery_count == 0
+    assert destination.lookup("TASK-UNAUTHORIZED-DELIVERY") is None
+    assert ledger.events("TASK-UNAUTHORIZED-DELIVERY") == events_before
+
+
+def test_closed_task_rejects_repeated_verification_and_closure(tmp_path):
+    db = tmp_path / "pilot-closed-terminal.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-CLOSED-TERMINAL")
+    ledger.reserve(
+        "TASK-CLOSED-TERMINAL",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    ledger.record_result(
+        "TASK-CLOSED-TERMINAL",
+        actor=EXECUTOR,
+        fingerprint="e" * 64,
+        evidence="evidence:closed-terminal",
+        now="2026-12-16T03:01:00Z",
+    )
+    destination = InMemoryDestination()
+    ledger.ensure_delivery(
+        "TASK-CLOSED-TERMINAL",
+        actor=CUSTODIAN,
+        destination=destination,
+        now="2026-12-16T03:02:00Z",
+    )
+    ledger.verify(
+        "TASK-CLOSED-TERMINAL",
+        actor=VERIFIER,
+        proof="proof:closed-terminal",
+        now="2026-12-16T03:03:00Z",
+    )
+    ledger.close(
+        "TASK-CLOSED-TERMINAL",
+        actor=EXECUTOR,
+        proof="proof:closed-terminal",
+        now="2026-12-16T03:04:00Z",
+    )
+    events_before = ledger.events("TASK-CLOSED-TERMINAL")
+
+    with pytest.raises(InvalidTransition):
+        ledger.verify(
+            "TASK-CLOSED-TERMINAL",
+            actor=VERIFIER,
+            proof="proof:closed-terminal",
+            now="2026-12-16T03:05:00Z",
+        )
+    with pytest.raises(MissingProof):
+        ledger.close(
+            "TASK-CLOSED-TERMINAL",
+            actor=EXECUTOR,
+            proof="proof:closed-terminal",
+            now="2026-12-16T03:06:00Z",
+        )
+
+    assert ledger.task("TASK-CLOSED-TERMINAL")["status"] == "CLOSED"
+    assert destination.delivery_count == 1
+    assert ledger.events("TASK-CLOSED-TERMINAL") == events_before
