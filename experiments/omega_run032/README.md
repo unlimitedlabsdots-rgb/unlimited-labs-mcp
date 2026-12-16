@@ -31,7 +31,7 @@ The default backup path is `<db_path>.pre-run032.bak`. If that path already exis
 
 ## Verification
 
-The CI suite imports this module from `experiments/omega_run032` and runs `tests/test_omega_run032_migration.py`. It covers M0-M23, adoption of an existing RUN-031 schema, custom-index rejection, DDL drift and declared-type rejection, AUTOINCREMENT high-water preservation, and failed-source-open backup cleanup. It does not execute against any live or production database.
+The CI suite imports this module from `experiments/omega_run032` and runs `tests/test_omega_run032_migration.py`. It covers M0-M25, adoption of an existing RUN-031 schema, custom-index rejection, DDL drift and declared-type rejection, AUTOINCREMENT high-water preservation, concurrent-write detection including sqlite_sequence, and failed-source-open backup cleanup. It does not execute against any live or production database.
 
 A green repository CI run is evidence only for the test suite at that commit. It does not authorize or perform a production migration, deployment, merge, or release.
 
