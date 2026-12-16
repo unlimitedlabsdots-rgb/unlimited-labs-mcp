@@ -33,7 +33,7 @@ def _cols(conn, table):
     return list(conn.execute(f'PRAGMA table_xinfo("{table}")'))
 
 
-def _assert_known_table_ddl(conn, table):
+def _assert_known_table_ddl(conn, table, *, allow_fence_check=False):
     row = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
     ).fetchone()
@@ -154,7 +154,9 @@ def _assert_v2(conn):
     if [r[1] for r in _cols(conn, "effect_log") if r[5]] != ["seq"]:
         raise MigrationError("unexpected RUN-031 effect_log primary key")
     for table in ("highwater", "effects", "effect_log", "schema_version"):
-        _assert_known_table_ddl(conn, table)
+        _assert_known_table_ddl(
+            conn, table, allow_fence_check=table in {"highwater", "effects"}
+        )
     required_v2 = {
         "highwater": {"fence"},
         "effects": {"resource_id", "idempotency_key", "payload_hash", "fence", "receipt"},
