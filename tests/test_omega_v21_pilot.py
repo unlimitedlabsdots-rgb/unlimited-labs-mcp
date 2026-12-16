@@ -142,6 +142,25 @@ def test_blocked_dependency_does_not_stop_independent_task_and_close_requires_pr
         if event["event_type"] == "TASK_BLOCKED"
     )
     assert blocked_event["payload"]["next_eligible_task"] == "INDEPENDENT-TASK"
+    with pytest.raises(MissingProof):
+        ledger.set_turn_state(
+            "RELEVO EN ESPERA",
+            actor=EXECUTOR,
+            now="2026-12-16T03:01:30Z",
+            impediment="dependency blocked",
+            evidence="event:DEPENDENCY",
+            next_condition=None,
+        )
+    ledger.set_turn_state(
+        "RELEVO EN ESPERA",
+        actor=EXECUTOR,
+        now="2026-12-16T03:01:31Z",
+        impediment="dependency blocked",
+        evidence="event:DEPENDENCY",
+        next_condition="source evidence restored",
+    )
+    pause_event = ledger.events()[-1]
+    assert pause_event["payload"]["next_eligible_task"] == "INDEPENDENT-TASK"
 
     ledger.reserve(
         "INDEPENDENT-TASK",
