@@ -374,7 +374,7 @@ class PilotLedger:
                     conn, task_id, "DELIVERY_CONFLICT", actor,
                     {"expected_fingerprint": task["result_fingerprint"],
                      "destination_fingerprint": existing["fingerprint"],
-                     "next_condition": "manual reconciliation; do not resend",
+                     "next_condition": "manual reconciliation by task ID and fingerprint; do not resend",
                      "next_eligible_task": self._next_eligible_in(conn)},
                     now_text,
                 )
