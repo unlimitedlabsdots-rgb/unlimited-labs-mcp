@@ -1023,3 +1023,64 @@ def test_two_process_custodians_deliver_only_once(tmp_path):
     assert event_types.count("ACK_RECORDED") == 1
     result_queue.close()
     result_queue.join_thread()
+
+
+
+def test_lookup_timeout_does_not_deliver_and_retry_recovers(tmp_path):
+    db = tmp_path / "pilot-lookup-timeout.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-LOOKUP-TIMEOUT")
+    ledger.reserve(
+        "TASK-LOOKUP-TIMEOUT",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    ledger.record_result(
+        "TASK-LOOKUP-TIMEOUT",
+        actor=EXECUTOR,
+        fingerprint="6" * 64,
+        evidence="evidence:lookup-timeout",
+        now="2026-12-16T03:01:00Z",
+    )
+
+    class LookupTimeoutOnceDestination(InMemoryDestination):
+        def __init__(self):
+            super().__init__()
+            self.fail_once = True
+
+        def lookup(self, task_id):
+            if self.fail_once:
+                self.fail_once = False
+                raise TimeoutError("simulated destination lookup timeout")
+            return super().lookup(task_id)
+
+    destination = LookupTimeoutOnceDestination()
+    events_before = ledger.events("TASK-LOOKUP-TIMEOUT")
+    with pytest.raises(TimeoutError, match="destination lookup timeout"):
+        ledger.ensure_delivery(
+            "TASK-LOOKUP-TIMEOUT",
+            actor=CUSTODIAN,
+            destination=destination,
+            now="2026-12-16T03:02:00Z",
+        )
+
+    assert ledger.task("TASK-LOOKUP-TIMEOUT")["status"] == "RESULT_PENDING_ACK"
+    assert destination.delivery_count == 0
+    assert destination.lookup("TASK-LOOKUP-TIMEOUT") is None
+    assert ledger.events("TASK-LOOKUP-TIMEOUT") == events_before
+
+    receipt = ledger.ensure_delivery(
+        "TASK-LOOKUP-TIMEOUT",
+        actor=CUSTODIAN,
+        destination=destination,
+        now="2026-12-16T03:03:00Z",
+    )
+    assert receipt == destination.lookup("TASK-LOOKUP-TIMEOUT")["receipt_id"]
+    assert destination.delivery_count == 1
+    assert ledger.task("TASK-LOOKUP-TIMEOUT")["status"] == "ACKNOWLEDGED"
+    final_events = [
+        event["event_type"] for event in ledger.events("TASK-LOOKUP-TIMEOUT")
+    ]
+    assert final_events.count("DESTINATION_DELIVERED") == 1
+    assert final_events.count("ACK_RECORDED") == 1
