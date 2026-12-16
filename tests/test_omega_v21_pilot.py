@@ -7,6 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from experiments.omega_v21_pilot.ledger import (
+    DependencyBlocked,
     DeliveryConflict,
     InMemoryDestination,
     InvalidTransition,
@@ -442,3 +443,31 @@ def test_objective_cannot_be_declared_complete_with_open_tasks(tmp_path):
         )
 
     assert ledger.events() == before_events
+
+
+def test_stored_eligible_status_cannot_bypass_blocked_dependency(tmp_path):
+    ledger = PilotLedger(tmp_path / "pilot-derived-eligibility.sqlite")
+    _create(ledger, "BLOCKED-SOURCE")
+    _create(ledger, "WAITING-TASK", dependencies=("BLOCKED-SOURCE",))
+    _create(ledger, "INDEPENDENT-TASK")
+    ledger.block(
+        "BLOCKED-SOURCE",
+        actor=EXECUTOR,
+        reason="source evidence unavailable",
+        next_condition="source evidence restored and hash verified",
+        now="2026-12-16T03:01:00Z",
+    )
+
+    assert ledger.task("WAITING-TASK")["status"] == "ELIGIBLE"
+    assert ledger.next_eligible_task() == "INDEPENDENT-TASK"
+    with pytest.raises(DependencyBlocked):
+        ledger.reserve(
+            "WAITING-TASK",
+            actor=EXECUTOR,
+            now="2026-12-16T03:02:00Z",
+            expires_at="2026-12-16T03:12:00Z",
+        )
+    assert ledger.task("WAITING-TASK")["status"] == "ELIGIBLE"
+    assert [event["event_type"] for event in ledger.events("WAITING-TASK")] == [
+        "TASK_CREATED"
+    ]
