@@ -735,3 +735,79 @@ def test_turn_state_event_records_state_and_post_transition_eligibility(tmp_path
     assert paused["payload"]["evidence"] == "event:TASK_RESERVED"
     assert paused["payload"]["next_condition"] == "custodian reviews the reserved task"
     assert paused["payload"]["next_eligible_task"] is None
+
+
+def test_task_created_event_includes_newly_created_eligible_task(tmp_path):
+    ledger = PilotLedger(tmp_path / "pilot-created-next-eligible.sqlite")
+    task_id = "TASK-CREATED-NEXT"
+    _create(ledger, task_id)
+    event = ledger.events(task_id)[0]
+    assert event["event_type"] == "TASK_CREATED"
+    assert event["payload"]["next_eligible_task"] == task_id
+
+
+def test_reservation_event_points_to_next_task_after_reserving(tmp_path):
+    ledger = PilotLedger(tmp_path / "pilot-reserve-next-eligible.sqlite")
+    _create(ledger, "TASK-A")
+    _create(ledger, "TASK-B")
+    ledger.reserve(
+        "TASK-A",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    event = next(
+        item for item in ledger.events("TASK-A")
+        if item["event_type"] == "TASK_RESERVED"
+    )
+    assert event["payload"]["next_eligible_task"] == "TASK-B"
+
+
+def test_block_event_points_to_next_task_after_blocking_eligible_task(tmp_path):
+    ledger = PilotLedger(tmp_path / "pilot-block-next-eligible.sqlite")
+    _create(ledger, "TASK-A")
+    _create(ledger, "TASK-B")
+    ledger.block(
+        "TASK-A",
+        actor=EXECUTOR,
+        reason="source unavailable",
+        next_condition="source restored",
+        now="2026-12-16T03:01:00Z",
+    )
+    event = next(
+        item for item in ledger.events("TASK-A")
+        if item["event_type"] == "TASK_BLOCKED"
+    )
+    assert event["payload"]["next_eligible_task"] == "TASK-B"
+
+
+def test_delivery_event_points_to_dependency_unblocked_by_ack(tmp_path):
+    ledger = PilotLedger(tmp_path / "pilot-ack-next-eligible.sqlite")
+    _create(ledger, "TASK-DEPENDENCY")
+    _create(ledger, "TASK-WAITING", dependencies=("TASK-DEPENDENCY",))
+    ledger.reserve(
+        "TASK-DEPENDENCY",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    ledger.record_result(
+        "TASK-DEPENDENCY",
+        actor=EXECUTOR,
+        fingerprint="e" * 64,
+        evidence="evidence:dependency-result",
+        now="2026-12-16T03:01:00Z",
+    )
+    destination = InMemoryDestination()
+    ledger.ensure_delivery(
+        "TASK-DEPENDENCY",
+        actor=EXECUTOR,
+        destination=destination,
+        now="2026-12-16T03:02:00Z",
+    )
+    event = next(
+        item for item in ledger.events("TASK-DEPENDENCY")
+        if item["event_type"] == "DESTINATION_DELIVERED"
+    )
+    assert ledger.next_eligible_task() == "TASK-WAITING"
+    assert event["payload"]["next_eligible_task"] == "TASK-WAITING"
