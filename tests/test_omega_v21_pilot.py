@@ -1,4 +1,6 @@
+import multiprocessing
 import threading
+import time
 import sqlite3
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -24,6 +26,80 @@ EXECUTOR = "executor-A"
 VERIFIER = "verifier-B"
 CUSTODIAN = "custodian-C"
 T0 = "2026-12-16T03:00:00Z"
+
+
+class SQLiteDestination:
+    """Process-shared idempotent destination used only by the concurrency test."""
+
+    def __init__(self, path):
+        self.path = str(path)
+
+    def initialize(self):
+        with sqlite3.connect(self.path, timeout=10) as conn:
+            conn.execute(
+                "CREATE TABLE deliveries (task_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, receipt_id TEXT NOT NULL)"
+            )
+            conn.execute(
+                "CREATE TABLE metrics (name TEXT PRIMARY KEY, value INTEGER NOT NULL)"
+            )
+            conn.execute(
+                "INSERT INTO metrics(name, value) VALUES('deliver_calls', 0)"
+            )
+
+    def lookup(self, task_id):
+        with sqlite3.connect(self.path, timeout=10) as conn:
+            row = conn.execute(
+                "SELECT fingerprint, receipt_id FROM deliveries WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+        return None if row is None else {"fingerprint": row[0], "receipt_id": row[1]}
+
+    def deliver(self, task_id, fingerprint, payload):
+        with sqlite3.connect(self.path, timeout=10) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "UPDATE metrics SET value=value+1 WHERE name='deliver_calls'"
+            )
+            row = conn.execute(
+                "SELECT fingerprint, receipt_id FROM deliveries WHERE task_id=?",
+                (task_id,),
+            ).fetchone()
+            if row:
+                if row[0] != fingerprint:
+                    raise DeliveryConflict("destination fingerprint conflict")
+                conn.commit()
+                return row[1]
+            time.sleep(0.15)
+            receipt_id = f"receipt:{task_id}:{fingerprint[:12]}"
+            conn.execute(
+                "INSERT INTO deliveries(task_id, fingerprint, receipt_id) VALUES(?,?,?)",
+                (task_id, fingerprint, receipt_id),
+            )
+            conn.commit()
+            return receipt_id
+
+    @property
+    def delivery_calls(self):
+        with sqlite3.connect(self.path, timeout=10) as conn:
+            row = conn.execute(
+                "SELECT value FROM metrics WHERE name='deliver_calls'"
+            ).fetchone()
+        return row[0]
+
+
+def _multiprocess_reconcile_worker(ledger, destination, barrier, result_queue):
+    try:
+        barrier.wait(timeout=10)
+        receipt = ledger.ensure_delivery(
+            "TASK-MULTIPROCESS-DELIVERY",
+            actor=CUSTODIAN,
+            destination=destination,
+            now="2026-12-16T03:02:00Z",
+        )
+        result_queue.put(("ok", receipt))
+    except Exception as exc:
+        result_queue.put(("error", type(exc).__name__, str(exc)))
+
 
 
 def _create(ledger, task_id, dependencies=()):
@@ -886,3 +962,64 @@ def test_concurrent_custodians_deliver_only_once(tmp_path):
     ]
     assert event_types.count("DESTINATION_DELIVERED") == 1
     assert event_types.count("ACK_RECORDED") == 1
+
+
+
+def test_two_process_custodians_deliver_only_once(tmp_path):
+    ledger_db = tmp_path / "pilot-multiprocess-ledger.sqlite"
+    destination_db = tmp_path / "pilot-multiprocess-destination.sqlite"
+    ledger = PilotLedger(ledger_db)
+    _create(ledger, "TASK-MULTIPROCESS-DELIVERY")
+    ledger.reserve(
+        "TASK-MULTIPROCESS-DELIVERY",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    ledger.record_result(
+        "TASK-MULTIPROCESS-DELIVERY",
+        actor=EXECUTOR,
+        fingerprint="5" * 64,
+        evidence="evidence:multiprocess-delivery",
+        now="2026-12-16T03:01:00Z",
+    )
+    destination = SQLiteDestination(destination_db)
+    destination.initialize()
+
+    ctx = multiprocessing.get_context("spawn")
+    barrier = ctx.Barrier(2)
+    result_queue = ctx.Queue()
+    processes = [
+        ctx.Process(
+            target=_multiprocess_reconcile_worker,
+            args=(ledger, destination, barrier, result_queue),
+        )
+        for _ in range(2)
+    ]
+    for process in processes:
+        process.start()
+    for process in processes:
+        process.join(20)
+
+    assert all(not process.is_alive() for process in processes)
+    assert all(process.exitcode == 0 for process in processes)
+    outcomes = [result_queue.get(timeout=5) for _ in processes]
+    successes = [item for item in outcomes if item[0] == "ok"]
+    errors = [item for item in outcomes if item[0] == "error"]
+    assert len(successes) == 1
+    assert len(errors) == 1
+    assert errors[0][1] == "InvalidTransition"
+
+    stored = destination.lookup("TASK-MULTIPROCESS-DELIVERY")
+    assert stored["fingerprint"] == "5" * 64
+    assert stored["receipt_id"] == successes[0][1]
+    assert destination.delivery_calls == 1
+    assert ledger.task("TASK-MULTIPROCESS-DELIVERY")["status"] == "ACKNOWLEDGED"
+    assert ledger.task("TASK-MULTIPROCESS-DELIVERY")["receipt_id"] == stored["receipt_id"]
+    event_types = [
+        event["event_type"] for event in ledger.events("TASK-MULTIPROCESS-DELIVERY")
+    ]
+    assert event_types.count("DESTINATION_DELIVERED") == 1
+    assert event_types.count("ACK_RECORDED") == 1
+    result_queue.close()
+    result_queue.join_thread()
