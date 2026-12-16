@@ -176,6 +176,26 @@ class PilotLedger:
             (task_id, event_type, actor, json.dumps(payload, sort_keys=True), now),
         )
 
+    @staticmethod
+    def _eligible_tasks_in(conn: sqlite3.Connection) -> list[str]:
+        rows = conn.execute(
+            "SELECT task_id,dependencies_json FROM tasks WHERE status='ELIGIBLE' ORDER BY task_id"
+        ).fetchall()
+        eligible = []
+        for row in rows:
+            deps = json.loads(row["dependencies_json"])
+            if all(
+                PilotLedger._task(conn, dependency)["status"] in RESOLVED_TASK_STATES
+                for dependency in deps
+            ):
+                eligible.append(row["task_id"])
+        return eligible
+
+    @staticmethod
+    def _next_eligible_in(conn: sqlite3.Connection) -> str | None:
+        eligible = PilotLedger._eligible_tasks_in(conn)
+        return eligible[0] if eligible else None
+
     def create_task(
         self,
         task_id: str,
@@ -232,6 +252,7 @@ class PilotLedger:
                     "verifier": verifier,
                     "custodian": custodian,
                     "dependencies": deps,
+                    "next_eligible_task": self._next_eligible_in(conn),
                 },
                 now_text,
             )
@@ -279,7 +300,8 @@ class PilotLedger:
                 conn, task_id, event_type, actor,
                 {"reservation_version": version, "expires_at": expiry_text,
                  "input_evidence": task["input_evidence"],
-                 "acceptance_condition": task["acceptance_condition"]},
+                 "acceptance_condition": task["acceptance_condition"],
+                 "next_eligible_task": self._next_eligible_in(conn)},
                 now_text,
             )
             return version
@@ -312,7 +334,8 @@ class PilotLedger:
             self._event(
                 conn, task_id, "RESULT_RECORDED", actor,
                 {"fingerprint": fingerprint, "evidence": evidence,
-                 "reservation_version": task["reservation_version"]},
+                 "reservation_version": task["reservation_version"],
+                 "next_eligible_task": self._next_eligible_in(conn)},
                 now_text,
             )
 
@@ -351,7 +374,8 @@ class PilotLedger:
                     conn, task_id, "DELIVERY_CONFLICT", actor,
                     {"expected_fingerprint": task["result_fingerprint"],
                      "destination_fingerprint": existing["fingerprint"],
-                     "next_condition": "manual reconciliation; do not resend"},
+                     "next_condition": "manual reconciliation; do not resend",
+                     "next_eligible_task": self._next_eligible_in(conn)},
                     now_text,
                 )
             else:
@@ -369,7 +393,8 @@ class PilotLedger:
                 )
                 self._event(
                     conn, task_id, event_type, actor,
-                    {"receipt_id": receipt_id, "fingerprint": task["result_fingerprint"]},
+                    {"receipt_id": receipt_id, "fingerprint": task["result_fingerprint"],
+                     "next_eligible_task": self._next_eligible_in(conn)},
                     now_text,
                 )
                 self._event(conn, task_id, "ACK_RECORDED", actor, {"receipt_id": receipt_id}, now_text)
@@ -399,7 +424,11 @@ class PilotLedger:
                 "UPDATE tasks SET status='VERIFIED',acceptance_proof=?,updated_at=? WHERE task_id=?",
                 (proof, now_text, task_id),
             )
-            self._event(conn, task_id, "ACCEPTANCE_VERIFIED", actor, {"proof": proof}, now_text)
+            self._event(
+                conn, task_id, "ACCEPTANCE_VERIFIED", actor,
+                {"proof": proof, "next_eligible_task": self._next_eligible_in(conn)},
+                now_text,
+            )
 
     def close(
         self,
@@ -424,7 +453,11 @@ class PilotLedger:
                 "UPDATE tasks SET status='CLOSED',updated_at=? WHERE task_id=?",
                 (now_text, task_id),
             )
-            self._event(conn, task_id, "TASK_CLOSED", actor, {"proof": proof}, now_text)
+            self._event(
+                conn, task_id, "TASK_CLOSED", actor,
+                {"proof": proof, "next_eligible_task": self._next_eligible_in(conn)},
+                now_text,
+            )
 
     def block(
         self,
@@ -452,7 +485,8 @@ class PilotLedger:
             )
             self._event(
                 conn, task_id, "TASK_BLOCKED", actor,
-                {"reason": reason, "next_condition": next_condition},
+                {"reason": reason, "next_condition": next_condition,
+                 "next_eligible_task": self._next_eligible_in(conn)},
                 now_text,
             )
 
@@ -489,22 +523,11 @@ class PilotLedger:
 
     def eligible_tasks(self) -> list[str]:
         with self._connection() as conn:
-            rows = conn.execute(
-                "SELECT task_id,dependencies_json FROM tasks WHERE status='ELIGIBLE' ORDER BY task_id"
-            ).fetchall()
-            eligible = []
-            for row in rows:
-                deps = json.loads(row["dependencies_json"])
-                if all(
-                    self._task(conn, dependency)["status"] in RESOLVED_TASK_STATES
-                    for dependency in deps
-                ):
-                    eligible.append(row["task_id"])
-            return eligible
+            return self._eligible_tasks_in(conn)
 
     def next_eligible_task(self) -> str | None:
-        tasks = self.eligible_tasks()
-        return tasks[0] if tasks else None
+        with self._connection() as conn:
+            return self._next_eligible_in(conn)
 
     def events(self, task_id: str | None = None) -> list[dict]:
         with self._connection() as conn:
