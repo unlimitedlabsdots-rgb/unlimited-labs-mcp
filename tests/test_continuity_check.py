@@ -21,6 +21,8 @@ def _complete_profile(tmp_path: Path) -> dict:
     pack1_hash = _write(source / "assets/knowledge/pack-001.pack", b"abc")
     pack2_hash = _write(source / "assets/knowledge/pack-002.pack", b"defg")
     manifest = {
+        "packCount": 2,
+        "totalBytes": 7,
         "packs": [
             {"path": "assets/knowledge/pack-001.pack", "bytes": 3, "sha256": pack1_hash},
             {"path": "assets/knowledge/pack-002.pack", "bytes": 4, "sha256": pack2_hash},
@@ -104,6 +106,43 @@ def test_corpus_path_traversal_is_rejected(tmp_path):
     result = evaluate_profile(profile, tmp_path, which=_all_tools)
     assert result["corpus"]["verified"] is False
     assert any("unsafe_pack_path" in item for item in result["corpus"]["errors"])
+
+
+def test_manifest_root_must_be_an_object(tmp_path):
+    profile = _complete_profile(tmp_path)
+    manifest_path = Path(profile["cip_root"]) / "assets/knowledge/manifest.json"
+    manifest_path.write_text("[]", encoding="utf-8")
+    result = evaluate_profile(profile, tmp_path, which=_all_tools)
+    assert result["corpus"]["verified"] is False
+    assert result["corpus"]["error"] == "manifest_root_not_object"
+
+
+def test_duplicate_pack_paths_are_rejected_even_if_totals_match(tmp_path):
+    profile = _complete_profile(tmp_path)
+    profile["corpus"]["expected_total_bytes"] = 6
+    manifest_path = Path(profile["cip_root"]) / "assets/knowledge/manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    first = manifest["packs"][0]
+    manifest["packs"] = [first, dict(first)]
+    manifest["packCount"] = 2
+    manifest["totalBytes"] = 6
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    result = evaluate_profile(profile, tmp_path, which=_all_tools)
+    assert result["corpus"]["verified"] is False
+    assert any("duplicate_pack_path" in item for item in result["corpus"]["errors"])
+
+
+def test_manifest_declared_totals_must_match_profile(tmp_path):
+    profile = _complete_profile(tmp_path)
+    manifest_path = Path(profile["cip_root"]) / "assets/knowledge/manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["packCount"] = 1
+    manifest["totalBytes"] = 6
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    result = evaluate_profile(profile, tmp_path, which=_all_tools)
+    assert result["corpus"]["verified"] is False
+    assert "manifest_pack_count_mismatch" in result["corpus"]["errors"]
+    assert "manifest_total_bytes_mismatch" in result["corpus"]["errors"]
 
 
 def test_missing_required_gate_evidence_is_not_reported_as_proven(tmp_path):
