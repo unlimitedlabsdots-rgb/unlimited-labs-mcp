@@ -1,4 +1,6 @@
 import json
+import os
+import stat
 import sqlite3
 import subprocess
 import sys
@@ -961,6 +963,13 @@ def test_file_backed_ledger_survives_separate_process_reopen(tmp_path):
     assert reopened["task"]["reserved_by"] == EXECUTOR
     assert reopened["task"]["reservation_version"] == 1
     assert reopened["events"] == ["TASK_CREATED", "TASK_RESERVED"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")
+def test_ledger_database_file_is_owner_only(tmp_path):
+    db = tmp_path / "private-pilot-ledger.sqlite"
+    PilotLedger(db)
+    assert stat.S_IMODE(db.stat().st_mode) == 0o600
 
 
 def test_ledger_rejects_database_path_outside_system_temp_directory(tmp_path):
