@@ -536,3 +536,62 @@ def test_delivery_conflict_event_matches_materialized_next_condition(tmp_path):
         if item["event_type"] == "DELIVERY_CONFLICT"
     )
     assert event["payload"]["next_condition"] == task["next_condition"]
+
+
+def test_success_path_event_payloads_match_materialized_task(tmp_path):
+    ledger = PilotLedger(tmp_path / "pilot-success-event-projection.sqlite")
+    task_id = "TASK-SUCCESS-PROJECTION"
+    _create(ledger, task_id)
+    ledger.reserve(
+        task_id,
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    fingerprint = "d" * 64
+    evidence = "evidence:projection-success"
+    ledger.record_result(
+        task_id,
+        actor=EXECUTOR,
+        fingerprint=fingerprint,
+        evidence=evidence,
+        now="2026-12-16T03:01:00Z",
+    )
+    destination = InMemoryDestination()
+    receipt = ledger.ensure_delivery(
+        task_id,
+        actor=EXECUTOR,
+        destination=destination,
+        now="2026-12-16T03:02:00Z",
+    )
+    ledger.verify(
+        task_id,
+        actor=VERIFIER,
+        proof="verified-proof",
+        now="2026-12-16T03:03:00Z",
+    )
+    ledger.close(
+        task_id,
+        actor=EXECUTOR,
+        proof="verified-proof",
+        now="2026-12-16T03:04:00Z",
+    )
+
+    final_ledger = PilotLedger(ledger.db_path)
+    task = final_ledger.task(task_id)
+    events = final_ledger.events(task_id)
+    by_type = {event["event_type"]: event for event in events}
+
+    assert task["status"] == "CLOSED"
+    assert by_type["TASK_CREATED"]["payload"]["input_evidence"] == task["input_evidence"]
+    assert by_type["TASK_CREATED"]["payload"]["acceptance_condition"] == task["acceptance_condition"]
+    assert by_type["TASK_RESERVED"]["actor"] == task["reserved_by"]
+    assert by_type["TASK_RESERVED"]["payload"]["reservation_version"] == task["reservation_version"]
+    assert by_type["TASK_RESERVED"]["payload"]["expires_at"] == task["reservation_expires_at"]
+    assert by_type["RESULT_RECORDED"]["payload"]["fingerprint"] == task["result_fingerprint"]
+    assert by_type["RESULT_RECORDED"]["payload"]["evidence"] == task["result_evidence"]
+    assert by_type["DESTINATION_DELIVERED"]["payload"]["receipt_id"] == task["receipt_id"] == receipt
+    assert by_type["DESTINATION_DELIVERED"]["payload"]["fingerprint"] == task["result_fingerprint"]
+    assert by_type["ACCEPTANCE_VERIFIED"]["payload"]["proof"] == task["acceptance_proof"]
+    assert by_type["TASK_CLOSED"]["payload"]["proof"] == task["acceptance_proof"]
+    assert [event["seq"] for event in events] == sorted(event["seq"] for event in events)
