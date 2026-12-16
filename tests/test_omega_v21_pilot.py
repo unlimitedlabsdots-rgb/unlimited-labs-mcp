@@ -781,7 +781,7 @@ def test_block_event_points_to_next_task_after_blocking_eligible_task(tmp_path):
     assert event["payload"]["next_eligible_task"] == "TASK-B"
 
 
-def test_delivery_event_points_to_dependency_unblocked_by_ack(tmp_path):
+def test_acknowledged_dependency_waits_for_verification_before_unblocking(tmp_path):
     ledger = PilotLedger(tmp_path / "pilot-ack-next-eligible.sqlite")
     _create(ledger, "TASK-DEPENDENCY")
     _create(ledger, "TASK-WAITING", dependencies=("TASK-DEPENDENCY",))
@@ -805,9 +805,36 @@ def test_delivery_event_points_to_dependency_unblocked_by_ack(tmp_path):
         destination=destination,
         now="2026-12-16T03:02:00Z",
     )
-    event = next(
+    delivery_event = next(
         item for item in ledger.events("TASK-DEPENDENCY")
         if item["event_type"] == "DESTINATION_DELIVERED"
     )
+    assert ledger.task("TASK-DEPENDENCY")["status"] == "ACKNOWLEDGED"
+    assert ledger.next_eligible_task() is None
+    assert delivery_event["payload"]["next_eligible_task"] is None
+
+    ledger.verify(
+        "TASK-DEPENDENCY",
+        actor=VERIFIER,
+        proof="dependency-verified",
+        now="2026-12-16T03:03:00Z",
+    )
+    verification_event = next(
+        item for item in ledger.events("TASK-DEPENDENCY")
+        if item["event_type"] == "ACCEPTANCE_VERIFIED"
+    )
     assert ledger.next_eligible_task() == "TASK-WAITING"
-    assert event["payload"]["next_eligible_task"] == "TASK-WAITING"
+    assert verification_event["payload"]["next_eligible_task"] == "TASK-WAITING"
+
+    ledger.close(
+        "TASK-DEPENDENCY",
+        actor=EXECUTOR,
+        proof="dependency-verified",
+        now="2026-12-16T03:04:00Z",
+    )
+    close_event = next(
+        item for item in ledger.events("TASK-DEPENDENCY")
+        if item["event_type"] == "TASK_CLOSED"
+    )
+    assert close_event["payload"]["next_eligible_task"] == "TASK-WAITING"
+
