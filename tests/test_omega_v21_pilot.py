@@ -11,6 +11,7 @@ from experiments.omega_v21_pilot.ledger import (
     PilotLedger,
     PilotLimitExceeded,
     ReservationHeld,
+    UnauthorizedActor,
 )
 
 
@@ -73,6 +74,24 @@ def test_faro_approved_three_task_v21_pilot(tmp_path):
         now="2026-12-16T03:11:00Z",
         expires_at="2026-12-16T03:21:00Z",
     ) == 2
+
+    # A stale executor from reservation version 1 must not commit after takeover.
+    with pytest.raises(UnauthorizedActor):
+        resumed.record_result(
+            "TASK-RESERVE",
+            actor=EXECUTOR,
+            fingerprint="stale-version-1",
+            evidence="must-not-commit-after-takeover",
+            now="2026-12-16T03:12:00Z",
+        )
+    task_after_stale_attempt = resumed.task("TASK-RESERVE")
+    assert task_after_stale_attempt["status"] == "RESERVED"
+    assert task_after_stale_attempt["reserved_by"] == CUSTODIAN
+    assert task_after_stale_attempt["reservation_version"] == 2
+    assert task_after_stale_attempt["result_fingerprint"] is None
+    assert [event["event_type"] for event in resumed.events("TASK-RESERVE")] == [
+        "TASK_CREATED", "TASK_RESERVED", "RESERVATION_TAKEOVER"
+    ]
 
     # Scenario 3 — block a dependency; the independent delivery task must advance.
     resumed.block(
