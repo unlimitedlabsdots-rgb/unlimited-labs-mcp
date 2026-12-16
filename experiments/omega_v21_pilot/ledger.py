@@ -189,11 +189,13 @@ class PilotLedger:
         now: str | datetime,
     ) -> None:
         now_text = _utc(now)
+        task_id = task_id.strip()
         roles = (executor.strip(), verifier.strip(), custodian.strip())
-        if not task_id.strip() or not input_evidence.strip() or not acceptance_condition.strip():
+        if not task_id or not input_evidence.strip() or not acceptance_condition.strip():
             raise ValueError("task ID, input evidence and acceptance condition are required")
         if any(not role for role in roles) or len(set(roles)) != 3:
             raise ValueError("pilot requires one distinct executor, verifier and custodian")
+        executor, verifier, custodian = roles
         deps = list(dependencies)
         if task_id in deps or len(set(deps)) != len(deps):
             raise ValueError("dependencies must be unique and cannot include the task itself")
