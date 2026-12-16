@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from experiments.omega_v21_pilot.ledger import (
     DeliveryConflict,
     InMemoryDestination,
+    InvalidTransition,
     MissingProof,
     PilotLedger,
     PilotLimitExceeded,
@@ -399,3 +400,45 @@ def test_delivery_fingerprint_conflict_blocks_without_overwrite(tmp_path):
     assert "DESTINATION_RECONCILED" not in event_types
     assert "DESTINATION_DELIVERED" not in event_types
     assert "ACK_RECORDED" not in event_types
+
+
+def test_relevo_pause_cannot_hide_independent_eligible_task(tmp_path):
+    ledger = PilotLedger(tmp_path / "pilot-turn-pause.sqlite")
+    _create(ledger, "BLOCKED-DEPENDENCY")
+    _create(ledger, "INDEPENDENT-TASK")
+    ledger.block(
+        "BLOCKED-DEPENDENCY",
+        actor=EXECUTOR,
+        reason="source evidence unavailable",
+        next_condition="source evidence restored and hash verified",
+        now="2026-12-16T03:01:00Z",
+    )
+    assert ledger.next_eligible_task() == "INDEPENDENT-TASK"
+    before_events = ledger.events()
+
+    with pytest.raises(InvalidTransition):
+        ledger.set_turn_state(
+            "RELEVO EN ESPERA",
+            actor=EXECUTOR,
+            now="2026-12-16T03:02:00Z",
+            impediment="one task blocked",
+            evidence="event:BLOCKED-DEPENDENCY",
+            next_condition="source evidence restored",
+        )
+
+    assert ledger.events() == before_events
+
+
+def test_objective_cannot_be_declared_complete_with_open_tasks(tmp_path):
+    ledger = PilotLedger(tmp_path / "pilot-objective-gate.sqlite")
+    _create(ledger, "OPEN-TASK")
+    before_events = ledger.events()
+
+    with pytest.raises(InvalidTransition):
+        ledger.set_turn_state(
+            "OBJETIVO CUMPLIDO",
+            actor=EXECUTOR,
+            now="2026-12-16T03:02:00Z",
+        )
+
+    assert ledger.events() == before_events
