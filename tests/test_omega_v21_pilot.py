@@ -629,3 +629,107 @@ def test_delivery_reconciles_after_destination_accepts_then_times_out(tmp_path):
     assert final_events.count("DESTINATION_RECONCILED") == 1
     assert final_events.count("ACK_RECORDED") == 1
     assert final_events.count("DESTINATION_DELIVERED") == 0
+
+
+
+def test_invalid_delivery_receipt_after_acceptance_blocks_without_ack(tmp_path):
+    db = tmp_path / "pilot-invalid-deliver-receipt.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-INVALID-DELIVER-RECEIPT")
+    ledger.reserve(
+        "TASK-INVALID-DELIVER-RECEIPT",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    ledger.record_result(
+        "TASK-INVALID-DELIVER-RECEIPT",
+        actor=EXECUTOR,
+        fingerprint="1" * 64,
+        evidence="evidence:invalid-deliver-receipt",
+        now="2026-12-16T03:01:00Z",
+    )
+
+    class EmptyReceiptDestination(InMemoryDestination):
+        def deliver(self, task_id, fingerprint, payload):
+            super().deliver(task_id, fingerprint, payload)
+            return ""
+
+    destination = EmptyReceiptDestination()
+    with pytest.raises(DeliveryConflict, match="invalid receipt"):
+        ledger.ensure_delivery(
+            "TASK-INVALID-DELIVER-RECEIPT",
+            actor=CUSTODIAN,
+            destination=destination,
+            now="2026-12-16T03:02:00Z",
+        )
+
+    task = ledger.task("TASK-INVALID-DELIVER-RECEIPT")
+    assert task["status"] == "BLOCKED"
+    assert task["receipt_id"] is None
+    assert "do not resend" in task["next_condition"]
+    assert destination.delivery_count == 1
+    assert destination.lookup("TASK-INVALID-DELIVER-RECEIPT")["fingerprint"] == "1" * 64
+    event_types = [
+        event["event_type"] for event in ledger.events("TASK-INVALID-DELIVER-RECEIPT")
+    ]
+    assert event_types.count("DELIVERY_RECEIPT_INVALID") == 1
+    assert "DESTINATION_DELIVERED" not in event_types
+    assert "ACK_RECORDED" not in event_types
+    with pytest.raises(InvalidTransition):
+        ledger.ensure_delivery(
+            "TASK-INVALID-DELIVER-RECEIPT",
+            actor=CUSTODIAN,
+            destination=destination,
+            now="2026-12-16T03:03:00Z",
+        )
+    assert destination.delivery_count == 1
+
+
+def test_lookup_with_missing_receipt_blocks_without_resend(tmp_path):
+    db = tmp_path / "pilot-invalid-lookup-receipt.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-INVALID-LOOKUP-RECEIPT")
+    ledger.reserve(
+        "TASK-INVALID-LOOKUP-RECEIPT",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    ledger.record_result(
+        "TASK-INVALID-LOOKUP-RECEIPT",
+        actor=EXECUTOR,
+        fingerprint="2" * 64,
+        evidence="evidence:invalid-lookup-receipt",
+        now="2026-12-16T03:01:00Z",
+    )
+
+    class MissingReceiptLookupDestination:
+        delivery_count = 0
+
+        def lookup(self, task_id):
+            return {"fingerprint": "2" * 64, "receipt_id": None}
+
+        def deliver(self, task_id, fingerprint, payload):
+            raise AssertionError("deliver must not run when lookup has an invalid receipt")
+
+    destination = MissingReceiptLookupDestination()
+    with pytest.raises(DeliveryConflict, match="invalid receipt"):
+        ledger.ensure_delivery(
+            "TASK-INVALID-LOOKUP-RECEIPT",
+            actor=CUSTODIAN,
+            destination=destination,
+            now="2026-12-16T03:02:00Z",
+        )
+
+    task = ledger.task("TASK-INVALID-LOOKUP-RECEIPT")
+    assert task["status"] == "BLOCKED"
+    assert task["receipt_id"] is None
+    assert "do not resend" in task["next_condition"]
+    assert destination.delivery_count == 0
+    event_types = [
+        event["event_type"] for event in ledger.events("TASK-INVALID-LOOKUP-RECEIPT")
+    ]
+    assert event_types.count("DELIVERY_RECEIPT_INVALID") == 1
+    assert "DESTINATION_DELIVERED" not in event_types
+    assert "ACK_RECORDED" not in event_types
