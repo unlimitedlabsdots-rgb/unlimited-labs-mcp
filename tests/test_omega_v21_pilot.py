@@ -733,3 +733,82 @@ def test_lookup_with_missing_receipt_blocks_without_resend(tmp_path):
     assert event_types.count("DELIVERY_RECEIPT_INVALID") == 1
     assert "DESTINATION_DELIVERED" not in event_types
     assert "ACK_RECORDED" not in event_types
+
+
+
+def test_invalid_receipt_audit_failure_reconciles_on_retry(tmp_path):
+    db = tmp_path / "pilot-invalid-receipt-audit-failure.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-INVALID-RECEIPT-AUDIT")
+    ledger.reserve(
+        "TASK-INVALID-RECEIPT-AUDIT",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    ledger.record_result(
+        "TASK-INVALID-RECEIPT-AUDIT",
+        actor=EXECUTOR,
+        fingerprint="3" * 64,
+        evidence="evidence:invalid-receipt-audit",
+        now="2026-12-16T03:01:00Z",
+    )
+
+    class EmptyReceiptDestination(InMemoryDestination):
+        def deliver(self, task_id, fingerprint, payload):
+            super().deliver(task_id, fingerprint, payload)
+            return ""
+
+    destination = EmptyReceiptDestination()
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            """
+            CREATE TRIGGER fail_invalid_receipt_event
+            BEFORE INSERT ON events
+            WHEN NEW.event_type = 'DELIVERY_RECEIPT_INVALID'
+            BEGIN
+                SELECT RAISE(ABORT, 'simulated invalid receipt audit failure');
+            END;
+            """
+        )
+
+    with pytest.raises(sqlite3.IntegrityError, match="simulated invalid receipt audit failure"):
+        ledger.ensure_delivery(
+            "TASK-INVALID-RECEIPT-AUDIT",
+            actor=CUSTODIAN,
+            destination=destination,
+            now="2026-12-16T03:02:00Z",
+        )
+
+    # The event failure rolls back the block, but the external destination has accepted once.
+    assert ledger.task("TASK-INVALID-RECEIPT-AUDIT")["status"] == "RESULT_PENDING_ACK"
+    assert destination.delivery_count == 1
+    stored = destination.lookup("TASK-INVALID-RECEIPT-AUDIT")
+    assert stored["fingerprint"] == "3" * 64
+    assert isinstance(stored["receipt_id"], str) and stored["receipt_id"]
+    event_types_after_failure = [
+        event["event_type"] for event in ledger.events("TASK-INVALID-RECEIPT-AUDIT")
+    ]
+    assert "DELIVERY_RECEIPT_INVALID" not in event_types_after_failure
+    assert "ACK_RECORDED" not in event_types_after_failure
+    assert "DESTINATION_DELIVERED" not in event_types_after_failure
+
+    with sqlite3.connect(db) as conn:
+        conn.execute("DROP TRIGGER fail_invalid_receipt_event")
+
+    receipt = ledger.ensure_delivery(
+        "TASK-INVALID-RECEIPT-AUDIT",
+        actor=CUSTODIAN,
+        destination=destination,
+        now="2026-12-16T03:03:00Z",
+    )
+    assert receipt == stored["receipt_id"]
+    assert destination.delivery_count == 1
+    assert ledger.task("TASK-INVALID-RECEIPT-AUDIT")["status"] == "ACKNOWLEDGED"
+    final_events = [
+        event["event_type"] for event in ledger.events("TASK-INVALID-RECEIPT-AUDIT")
+    ]
+    assert final_events.count("DESTINATION_RECONCILED") == 1
+    assert final_events.count("ACK_RECORDED") == 1
+    assert final_events.count("DESTINATION_DELIVERED") == 0
+    assert final_events.count("DELIVERY_RECEIPT_INVALID") == 0
