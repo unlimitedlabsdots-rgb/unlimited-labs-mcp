@@ -7,14 +7,63 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: \${{ matrix.python-version }}
       - name: Install media toolchain
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - run: python -m pip install --upgrade pip
-      - run: pip install -e . pytest
-      - run: pytest -q
-      - run: python scripts/continuity_check.py
+      - name: Install project and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . pytest
+          python -m pip check
+      - name: Record runtime and resolved dependencies
+        run: |
+          python - <<'PY' > runtime-environment.txt
+          import platform
+          import sqlite3
+          import sys
+          print(f"python={sys.version}")
+          print(f"platform={platform.platform()}")
+          print(f"sqlite={sqlite3.sqlite_version}")
+          PY
+          ffmpeg -version | head -n1 >> runtime-environment.txt
+          python -m pip freeze > pip-freeze.txt
+      - name: Run tests
+        run: pytest -q
+      - name: Run continuity gate
+        run: python scripts/continuity_check.py
+      - name: Build wheel and smoke-test clean install
+        run: |
+          python -m pip wheel --no-deps . --wheel-dir dist
+          python -m venv /tmp/wheel-smoke
+          /tmp/wheel-smoke/bin/python -m pip install --no-deps dist/*.whl
+          /tmp/wheel-smoke/bin/python - <<'PY'
+          import importlib.metadata
+          import unlimited_labs_mcp
+          dist = importlib.metadata.distribution("unlimited-labs-mcp")
+          assert unlimited_labs_mcp.__version__ == dist.version
+          assert any(
+              entry.name == "unlimited-labs-mcp"
+              and entry.value == "unlimited_labs_mcp.server:main"
+              for entry in dist.entry_points
+          )
+          print(f"wheel={dist.version}; console_entry_point=verified")
+          PY
+      - name: Upload environment and wheel evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tests-python-\${{ matrix.python-version }}-\${{ github.run_id }}
+          path: |
+            runtime-environment.txt
+            pip-freeze.txt
+            dist/*.whl
+          if-no-files-found: warn
+          retention-days: 30
