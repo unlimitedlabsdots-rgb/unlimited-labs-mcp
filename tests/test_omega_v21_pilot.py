@@ -842,6 +842,57 @@ def test_acknowledged_dependency_waits_for_verification_before_unblocking(tmp_pa
 
 
 
+def test_deferred_sqlite_constraint_commit_failure_rolls_back_reservation(tmp_path):
+    db = tmp_path / "pilot-deferred-commit-failure.sqlite"
+    ledger = PilotLedger(db)
+    task_id = "TASK-COMMIT-ROLLBACK"
+    _create(ledger, task_id)
+
+    with sqlite3.connect(db) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute(
+            """
+            CREATE TABLE deferred_guard(
+                task_id TEXT,
+                FOREIGN KEY(task_id) REFERENCES tasks(task_id)
+                    DEFERRABLE INITIALLY DEFERRED
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TRIGGER defer_invalid_reference_until_commit
+            AFTER INSERT ON events
+            WHEN NEW.event_type = 'TASK_RESERVED'
+            BEGIN
+                INSERT INTO deferred_guard(task_id) VALUES ('MISSING-TASK');
+            END
+            """
+        )
+
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY constraint failed"):
+        ledger.reserve(
+            task_id,
+            actor=EXECUTOR,
+            now=T0,
+            expires_at="2026-12-16T03:10:00Z",
+        )
+
+    resumed = PilotLedger(db)
+    task = resumed.task(task_id)
+    assert task["status"] == "ELIGIBLE"
+    assert task["reserved_by"] is None
+    assert task["reservation_version"] == 0
+    assert task["reservation_expires_at"] is None
+    assert [event["event_type"] for event in resumed.events(task_id)] == [
+        "TASK_CREATED"
+    ]
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM deferred_guard").fetchone()[0] == 0
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def test_committed_ledger_state_survives_abrupt_writer_process_exit(tmp_path):
     db = tmp_path / "pilot-abrupt-process-exit.sqlite"
     task_id = "TASK-ABRUPT-EXIT"
