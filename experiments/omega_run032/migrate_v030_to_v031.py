@@ -43,6 +43,16 @@ def _assert_known_table_ddl(conn, table, *, allow_fence_check=False):
     sql = re.sub(r"'(?:''|[^'])*'", "''", sql)
     sql = re.sub(r'"(?:""|[^"])*"|\[(?:[^\]]|\]\])*\]', "", sql)
     sql = re.sub(r"/\*.*?\*/|--[^\n]*", " ", sql, flags=re.S)
+    if allow_fence_check:
+        sql, removed = re.subn(
+            r"\\bCHECK\\s*\\(\\s*fence\\s*>\\s*0\\s*\\)",
+            "",
+            sql,
+            count=1,
+            flags=re.I,
+        )
+        if removed != 1:
+            raise MigrationError(f"missing expected fence CHECK constraint in {table}")
     forbidden = re.search(
         r"\b(CHECK|REFERENCES|COLLATE|DEFAULT|GENERATED|STRICT|WITHOUT|"
         r"CONSTRAINT|DEFERRABLE|ON\s+CONFLICT)\b",
