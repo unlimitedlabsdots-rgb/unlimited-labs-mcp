@@ -125,3 +125,17 @@ def test_cli_default_records_blocked_gate_without_failing_ci(tmp_path):
     profile_path.write_text(json.dumps(profile), encoding="utf-8")
     assert main(["--profile", str(profile_path)]) == 0
     assert main(["--profile", str(profile_path), "--strict-release"]) == 1
+
+
+
+def test_permission_denied_source_files_are_reported_as_missing_not_crashing(tmp_path, monkeypatch):
+    profile = _complete_profile(tmp_path)
+
+    def deny(_self):
+        raise PermissionError("test permission boundary")
+
+    monkeypatch.setattr(Path, "is_file", deny)
+    result = evaluate_profile(profile, tmp_path, which=_all_tools)
+    assert result["source_available"] is False
+    assert result["release_gate"] == "blocked_without_source"
+    assert result["truth_status"] == "detectado"
