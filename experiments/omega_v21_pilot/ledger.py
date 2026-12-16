@@ -510,7 +510,8 @@ class PilotLedger:
             self._event(
                 conn, None, "TURN_STATE", actor,
                 {"state": state, "impediment": impediment,
-                 "evidence": evidence, "next_condition": next_condition},
+                 "evidence": evidence, "next_condition": next_condition,
+                 "next_eligible_task": self._next_eligible_in(conn)},
                 now_text,
             )
 
