@@ -31,6 +31,7 @@ def _complete_profile(tmp_path: Path) -> dict:
     return {
         "project_id": "ELITE-TEST",
         "cip_root": str(source),
+        "source_repository": "https://github.com/unlimitedlabsdots-rgb/supermascotas-next",
         "source_available": False,
         "source_required_paths": [
             "package.json", "app.config.ts", "app/_layout.tsx", "app/(tabs)/_layout.tsx"
@@ -58,6 +59,8 @@ def test_continuity_gate_requires_real_source_baseline_corpus_and_gate_evidence(
     profile = _complete_profile(tmp_path)
     result = evaluate_profile(profile, tmp_path, which=_all_tools)
     assert result["declared_source_available"] is False
+    assert result["source_repository_reference"] == profile["source_repository"]
+    assert result["source_repository_checked_by_this_runner"] is False
     assert result["source_available"] is True
     assert result["baseline_verified"] is True
     assert result["corpus"]["verified"] is True
