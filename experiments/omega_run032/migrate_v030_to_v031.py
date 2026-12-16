@@ -45,7 +45,7 @@ def _assert_known_table_ddl(conn, table, *, allow_fence_check=False):
     sql = re.sub(r"/\*.*?\*/|--[^\n]*", " ", sql, flags=re.S)
     if allow_fence_check:
         sql, removed = re.subn(
-            r"\\bCHECK\\s*\\(\\s*fence\\s*>\\s*0\\s*\\)",
+            r"\bCHECK\s*\(\s*fence\s*>\s*0\s*\)",
             "",
             sql,
             count=1,
