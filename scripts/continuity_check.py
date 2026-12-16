@@ -10,6 +10,20 @@ import sys
 from pathlib import Path
 
 
+def _is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def _is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -23,19 +37,26 @@ def _resolve_profile_path(value: str, root: Path, source_root: Path) -> Path:
     if path.is_absolute():
         return path
     candidates = (root / path, source_root / path)
-    return next((candidate for candidate in candidates if candidate.exists()), candidates[0])
+    for candidate in candidates:
+        try:
+            if candidate.exists():
+                return candidate
+        except OSError:
+            continue
+    return candidates[0]
 
 
 def _verify_corpus(source_root: Path, config: dict) -> dict:
     manifest_rel = config.get("manifest")
     if not manifest_rel:
         return {"verified": False, "error": "manifest_path_not_configured"}
-    manifest_path = (source_root / manifest_rel).resolve()
     try:
-        manifest_path.relative_to(source_root.resolve())
-    except ValueError:
-        return {"verified": False, "error": "manifest_path_outside_source_root"}
-    if not manifest_path.is_file():
+        source_root_resolved = source_root.resolve()
+        manifest_path = (source_root / manifest_rel).resolve()
+        manifest_path.relative_to(source_root_resolved)
+    except (OSError, RuntimeError, ValueError):
+        return {"verified": False, "error": "manifest_path_unresolvable_or_outside_source_root"}
+    if not _is_file(manifest_path):
         return {"verified": False, "manifest_path": str(manifest_path), "error": "manifest_missing"}
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -57,22 +78,25 @@ def _verify_corpus(source_root: Path, config: dict) -> dict:
         if rel.is_absolute() or ".." in rel.parts:
             errors.append(f"unsafe_pack_path:{item['path']}")
             continue
-        pack_path = (source_root / rel).resolve()
         try:
-            pack_path.relative_to(source_root.resolve())
-        except ValueError:
-            errors.append(f"pack_outside_source_root:{item['path']}")
+            pack_path = (source_root / rel).resolve()
+            pack_path.relative_to(source_root_resolved)
+        except (OSError, RuntimeError, ValueError):
+            errors.append(f"pack_outside_or_unresolvable:{item['path']}")
             continue
-        if not pack_path.is_file():
-            errors.append(f"pack_missing:{item['path']}")
+        if not _is_file(pack_path):
+            errors.append(f"pack_missing_or_unreadable:{item['path']}")
             continue
-        size = pack_path.stat().st_size
-        actual_bytes += size
-        if size != item.get("bytes"):
-            errors.append(f"pack_size_mismatch:{item['path']}")
-        expected_hash = item.get("sha256")
-        if not isinstance(expected_hash, str) or _sha256(pack_path) != expected_hash.lower():
-            errors.append(f"pack_hash_mismatch:{item['path']}")
+        try:
+            size = pack_path.stat().st_size
+            actual_bytes += size
+            if size != item.get("bytes"):
+                errors.append(f"pack_size_mismatch:{item['path']}")
+            expected_hash = item.get("sha256")
+            if not isinstance(expected_hash, str) or _sha256(pack_path) != expected_hash.lower():
+                errors.append(f"pack_hash_mismatch:{item['path']}")
+        except OSError:
+            errors.append(f"pack_read_error:{item['path']}")
     if len(packs) != expected_count:
         errors.append(f"pack_count_mismatch:{len(packs)}!={expected_count}")
     if actual_bytes != expected_bytes:
@@ -93,15 +117,33 @@ def evaluate_profile(profile: dict, root: Path, which=shutil.which) -> dict:
     if not source_root.is_absolute():
         source_root = root / source_root
     required_paths = profile.get("source_required_paths", [])
-    missing_source_paths = [
-        rel for rel in required_paths if not (source_root / rel).is_file()
-    ]
-    source_available = source_root.is_dir() and bool(required_paths) and not missing_source_paths
+    missing_source_paths = []
+    try:
+        source_root_resolved = source_root.resolve()
+    except (OSError, RuntimeError):
+        source_root_resolved = None
+    for rel in required_paths:
+        relative = Path(rel)
+        if relative.is_absolute() or ".." in relative.parts or source_root_resolved is None:
+            missing_source_paths.append(rel)
+            continue
+        try:
+            candidate = (source_root / relative).resolve()
+            candidate.relative_to(source_root_resolved)
+        except (OSError, RuntimeError, ValueError):
+            missing_source_paths.append(rel)
+            continue
+        if not _is_file(candidate):
+            missing_source_paths.append(rel)
+    source_available = _is_dir(source_root) and bool(required_paths) and not missing_source_paths
 
     baseline = profile.get("baseline", {})
     baseline_path = _resolve_profile_path(baseline.get("apk", ""), root, source_root)
     expected_baseline_hash = str(baseline.get("sha256", "")).lower()
-    baseline_actual_hash = _sha256(baseline_path) if baseline_path.is_file() else None
+    try:
+        baseline_actual_hash = _sha256(baseline_path) if _is_file(baseline_path) else None
+    except OSError:
+        baseline_actual_hash = None
     baseline_verified = bool(
         baseline_actual_hash and expected_baseline_hash
         and baseline_actual_hash == expected_baseline_hash
