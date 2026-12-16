@@ -171,6 +171,8 @@ def evaluate_profile(profile: dict, root: Path, which=shutil.which) -> dict:
     return {
         "project": profile.get("project_id"),
         "declared_source_available": profile.get("source_available"),
+        "source_repository_reference": profile.get("source_repository"),
+        "source_repository_checked_by_this_runner": False,
         "source_available": source_available,
         "source_path": str(source_root),
         "source_missing_paths": missing_source_paths,
