@@ -567,3 +567,65 @@ def test_closed_task_rejects_repeated_verification_and_closure(tmp_path):
     assert ledger.task("TASK-CLOSED-TERMINAL")["status"] == "CLOSED"
     assert destination.delivery_count == 1
     assert ledger.events("TASK-CLOSED-TERMINAL") == events_before
+
+
+
+def test_delivery_reconciles_after_destination_accepts_then_times_out(tmp_path):
+    db = tmp_path / "pilot-ambiguous-timeout.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-AMBIGUOUS-TIMEOUT")
+    ledger.reserve(
+        "TASK-AMBIGUOUS-TIMEOUT",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    ledger.record_result(
+        "TASK-AMBIGUOUS-TIMEOUT",
+        actor=EXECUTOR,
+        fingerprint="f" * 64,
+        evidence="evidence:accepted-before-timeout",
+        now="2026-12-16T03:01:00Z",
+    )
+
+    class AcceptThenTimeoutDestination(InMemoryDestination):
+        def deliver(self, task_id, fingerprint, payload):
+            super().deliver(task_id, fingerprint, payload)
+            raise TimeoutError("simulated lost response after destination acceptance")
+
+    destination = AcceptThenTimeoutDestination()
+    with pytest.raises(TimeoutError, match="lost response after destination acceptance"):
+        ledger.ensure_delivery(
+            "TASK-AMBIGUOUS-TIMEOUT",
+            actor=CUSTODIAN,
+            destination=destination,
+            now="2026-12-16T03:02:00Z",
+        )
+
+    # The destination committed the item, but the caller never received its receipt.
+    assert destination.delivery_count == 1
+    stored = destination.lookup("TASK-AMBIGUOUS-TIMEOUT")
+    assert stored["fingerprint"] == "f" * 64
+    assert ledger.task("TASK-AMBIGUOUS-TIMEOUT")["status"] == "RESULT_PENDING_ACK"
+    events_after_timeout = [
+        event["event_type"] for event in ledger.events("TASK-AMBIGUOUS-TIMEOUT")
+    ]
+    assert "DESTINATION_DELIVERED" not in events_after_timeout
+    assert "ACK_RECORDED" not in events_after_timeout
+
+    # Retry must discover the committed item and reconcile, never send a second time.
+    receipt = ledger.ensure_delivery(
+        "TASK-AMBIGUOUS-TIMEOUT",
+        actor=CUSTODIAN,
+        destination=destination,
+        now="2026-12-16T03:03:00Z",
+    )
+    assert receipt == stored["receipt_id"]
+    assert destination.delivery_count == 1
+    assert ledger.task("TASK-AMBIGUOUS-TIMEOUT")["status"] == "ACKNOWLEDGED"
+    final_events = [
+        event["event_type"] for event in ledger.events("TASK-AMBIGUOUS-TIMEOUT")
+    ]
+    assert final_events.count("DESTINATION_RECONCILED") == 1
+    assert final_events.count("ACK_RECORDED") == 1
+    assert final_events.count("DESTINATION_DELIVERED") == 0
