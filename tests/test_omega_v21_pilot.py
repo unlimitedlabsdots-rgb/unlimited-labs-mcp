@@ -9,6 +9,7 @@ from experiments.omega_v21_pilot.ledger import (
     InMemoryDestination,
     MissingProof,
     PilotLedger,
+    PilotLimitExceeded,
     ReservationHeld,
 )
 
@@ -123,6 +124,8 @@ def test_blocked_dependency_does_not_stop_independent_task_and_close_requires_pr
     _create(ledger, "DEPENDENCY")
     _create(ledger, "WAITING-TASK", dependencies=("DEPENDENCY",))
     _create(ledger, "INDEPENDENT-TASK")
+    with pytest.raises(PilotLimitExceeded):
+        _create(ledger, "FOURTH-TASK")
 
     ledger.block(
         "DEPENDENCY",
