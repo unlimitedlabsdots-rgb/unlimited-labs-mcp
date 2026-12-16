@@ -1084,3 +1084,67 @@ def test_lookup_timeout_does_not_deliver_and_retry_recovers(tmp_path):
     ]
     assert final_events.count("DESTINATION_DELIVERED") == 1
     assert final_events.count("ACK_RECORDED") == 1
+
+
+
+def test_sqlite_write_lock_timeout_has_no_delivery_and_retry_recovers(tmp_path, monkeypatch):
+    db = tmp_path / "pilot-sqlite-lock-timeout.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-SQLITE-LOCK-TIMEOUT")
+    ledger.reserve(
+        "TASK-SQLITE-LOCK-TIMEOUT",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    ledger.record_result(
+        "TASK-SQLITE-LOCK-TIMEOUT",
+        actor=EXECUTOR,
+        fingerprint="7" * 64,
+        evidence="evidence:sqlite-lock-timeout",
+        now="2026-12-16T03:01:00Z",
+    )
+    events_before = ledger.events("TASK-SQLITE-LOCK-TIMEOUT")
+    destination = InMemoryDestination()
+
+    lock_conn = sqlite3.connect(db, timeout=5)
+    lock_conn.execute("BEGIN IMMEDIATE")
+    import experiments.omega_v21_pilot.ledger as ledger_module
+    original_connect = ledger_module.sqlite3.connect
+
+    def short_timeout_connect(*args, **kwargs):
+        kwargs["timeout"] = 0.05
+        return original_connect(*args, **kwargs)
+
+    monkeypatch.setattr(ledger_module.sqlite3, "connect", short_timeout_connect)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            ledger.ensure_delivery(
+                "TASK-SQLITE-LOCK-TIMEOUT",
+                actor=CUSTODIAN,
+                destination=destination,
+                now="2026-12-16T03:02:00Z",
+            )
+    finally:
+        monkeypatch.setattr(ledger_module.sqlite3, "connect", original_connect)
+        lock_conn.rollback()
+        lock_conn.close()
+
+    assert ledger.task("TASK-SQLITE-LOCK-TIMEOUT")["status"] == "RESULT_PENDING_ACK"
+    assert destination.delivery_count == 0
+    assert ledger.events("TASK-SQLITE-LOCK-TIMEOUT") == events_before
+
+    receipt = ledger.ensure_delivery(
+        "TASK-SQLITE-LOCK-TIMEOUT",
+        actor=CUSTODIAN,
+        destination=destination,
+        now="2026-12-16T03:03:00Z",
+    )
+    assert receipt == destination.lookup("TASK-SQLITE-LOCK-TIMEOUT")["receipt_id"]
+    assert destination.delivery_count == 1
+    assert ledger.task("TASK-SQLITE-LOCK-TIMEOUT")["status"] == "ACKNOWLEDGED"
+    final_events = [
+        event["event_type"] for event in ledger.events("TASK-SQLITE-LOCK-TIMEOUT")
+    ]
+    assert final_events.count("DESTINATION_DELIVERED") == 1
+    assert final_events.count("ACK_RECORDED") == 1
