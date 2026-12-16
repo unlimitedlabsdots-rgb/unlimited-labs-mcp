@@ -15,7 +15,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "experiments" / "omega_run031"))
 sys.path.insert(0, str(ROOT / "experiments" / "omega_run032"))
 
-from migrate_v030_to_v031 import MigrationError, migrate_v030_to_v031
+from migrate_v030_to_v031 import ConcurrentModificationError, MigrationError, migrate_v030_to_v031
 from receiver import PersistentReceiver, ReceiverError
 
 LEGACY_HASH = hashlib.sha256(json.dumps({"amount": 10}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -399,6 +399,43 @@ class Run032MigrationTests(unittest.TestCase):
             ["TEXT", "BLOB", "TEXT", "INTEGER", "TEXT"],
         )
         conn.close()
+
+    def test_M24_concurrent_row_change_after_backup_is_detected(self):
+        create_v030(self.db)
+        with self.assertRaises(ConcurrentModificationError):
+            self.migrate(_test_failpoint="after_backup")
+        conn = sqlite3.connect(self.db)
+        self.assertEqual(conn.execute("SELECT fence FROM highwater").fetchone()[0], 10)
+        self.assertEqual(
+            [row[1] for row in conn.execute("PRAGMA table_info(effects)")],
+            ["idempotency_key", "resource_id", "payload_hash", "fence", "receipt"],
+        )
+        conn.close()
+        backup = sqlite3.connect(self.backup)
+        self.assertEqual(backup.execute("SELECT fence FROM highwater").fetchone()[0], 9)
+        backup.close()
+
+    def test_M25_sqlite_sequence_change_after_backup_is_detected(self):
+        create_v030(self.db)
+        with self.assertRaises(ConcurrentModificationError):
+            self.migrate(_test_failpoint="after_backup_sequence")
+        conn = sqlite3.connect(self.db)
+        self.assertEqual(
+            conn.execute("SELECT seq FROM sqlite_sequence WHERE name='effect_log'").fetchone()[0],
+            900,
+        )
+        self.assertNotIn("schema_version", {
+            row[0] for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        })
+        conn.close()
+        backup = sqlite3.connect(self.backup)
+        self.assertEqual(
+            backup.execute("SELECT seq FROM sqlite_sequence WHERE name='effect_log'").fetchone()[0],
+            1,
+        )
+        backup.close()
 
     def test_existing_v2_without_version_marker_is_adopted(self):
         conn = sqlite3.connect(self.db)
