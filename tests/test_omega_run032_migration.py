@@ -274,6 +274,48 @@ class Run032MigrationTests(unittest.TestCase):
         with self.assertRaises(MigrationError):
             self.migrate()
 
+    def test_M20_autoincrement_highwater_survives_deleted_tail_rows(self):
+        create_v030(self.db)
+        conn = sqlite3.connect(self.db)
+        for i in range(2, 901):
+            key = f"order-{i:04d}"
+            receipt = f"rcpt-{i:04d}"
+            conn.execute(
+                "INSERT INTO effects VALUES (?,?,?,?,?)",
+                (key, "account-A", LEGACY_HASH, 9, receipt),
+            )
+            conn.execute(
+                "INSERT INTO effect_log(idempotency_key,payload_hash,receipt) VALUES (?,?,?)",
+                (key, LEGACY_HASH, receipt),
+            )
+        conn.execute("DELETE FROM effect_log WHERE seq > 700")
+        conn.execute(
+            "DELETE FROM effects WHERE idempotency_key BETWEEN 'order-0701' AND 'order-0900'"
+        )
+        self.assertEqual(
+            conn.execute("SELECT MAX(seq) FROM effect_log").fetchone()[0], 700
+        )
+        self.assertEqual(
+            conn.execute("SELECT seq FROM sqlite_sequence WHERE name='effect_log'").fetchone()[0],
+            900,
+        )
+        conn.commit()
+        conn.close()
+
+        self.migrate()
+        conn = sqlite3.connect(self.db)
+        self.assertEqual(
+            conn.execute("SELECT seq FROM sqlite_sequence WHERE name='effect_log'").fetchone()[0],
+            900,
+        )
+        next_seq = conn.execute(
+            """INSERT INTO effect_log(resource_id,idempotency_key,payload_hash,receipt)
+               VALUES ('account-A','post-migration',?,'rcpt-next') RETURNING seq""",
+            (LEGACY_HASH,),
+        ).fetchone()[0]
+        self.assertEqual(next_seq, 901)
+        conn.close()
+
     def test_existing_v2_without_version_marker_is_adopted(self):
         conn = sqlite3.connect(self.db)
         conn.executescript("""
