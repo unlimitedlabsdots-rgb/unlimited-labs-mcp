@@ -378,6 +378,28 @@ class Run032MigrationTests(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM effect_log").fetchone()[0], 1)
                 conn.close()
 
+    def test_M23_wrong_declared_column_type_is_rejected(self):
+        create_v030(self.db)
+        conn = sqlite3.connect(self.db)
+        conn.execute("DROP TABLE effects")
+        conn.execute("""CREATE TABLE effects(
+            idempotency_key TEXT PRIMARY KEY, resource_id BLOB NOT NULL,
+            payload_hash TEXT NOT NULL, fence INTEGER NOT NULL, receipt TEXT NOT NULL)""")
+        conn.execute(
+            "INSERT INTO effects VALUES ('order-1','account-A',?,9,'rcpt-old')",
+            (LEGACY_HASH,),
+        )
+        conn.commit()
+        conn.close()
+        with self.assertRaises(MigrationError):
+            self.migrate()
+        conn = sqlite3.connect(self.db)
+        self.assertEqual(
+            [row[2] for row in conn.execute("PRAGMA table_info(effects)")],
+            ["TEXT", "BLOB", "TEXT", "INTEGER", "TEXT"],
+        )
+        conn.close()
+
     def test_existing_v2_without_version_marker_is_adopted(self):
         conn = sqlite3.connect(self.db)
         conn.executescript("""
