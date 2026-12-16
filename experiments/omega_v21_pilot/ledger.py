@@ -149,12 +149,17 @@ class PilotLedger:
             event_columns = {
                 row["name"] for row in conn.execute("PRAGMA table_info(events)").fetchall()
             }
+            needs_hash_migration = (
+                "prev_hash" not in event_columns or "event_hash" not in event_columns
+            )
             if "prev_hash" not in event_columns:
                 conn.execute("ALTER TABLE events ADD COLUMN prev_hash TEXT NOT NULL DEFAULT ''")
             if "event_hash" not in event_columns:
                 conn.execute("ALTER TABLE events ADD COLUMN event_hash TEXT NOT NULL DEFAULT ''")
             rows = conn.execute("SELECT * FROM events ORDER BY seq").fetchall()
-            if rows and all(not row["prev_hash"] and not row["event_hash"] for row in rows):
+            if needs_hash_migration and rows and all(
+                not row["prev_hash"] and not row["event_hash"] for row in rows
+            ):
                 previous = ZERO_EVENT_HASH
                 for row in rows:
                     digest = self._hash_event(
