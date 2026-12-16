@@ -1,4 +1,6 @@
+import json
 import sqlite3
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -838,6 +840,41 @@ def test_acknowledged_dependency_waits_for_verification_before_unblocking(tmp_pa
     )
     assert close_event["payload"]["next_eligible_task"] == "TASK-WAITING"
 
+
+
+def test_file_backed_ledger_survives_separate_process_reopen(tmp_path):
+    db = tmp_path / "pilot-separate-process.sqlite"
+    ledger = PilotLedger(db)
+    task_id = "TASK-SEPARATE-PROCESS"
+    _create(ledger, task_id)
+    ledger.reserve(
+        task_id,
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+
+    script = (
+        "import json, sys; "
+        "from experiments.omega_v21_pilot.ledger import PilotLedger; "
+        "ledger = PilotLedger(sys.argv[1]); "
+        "task = ledger.task(sys.argv[2]); "
+        "events = [event['event_type'] for event in ledger.events(sys.argv[2])]; "
+        "print(json.dumps({'task': task, 'events': events}))"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", script, str(db), task_id],
+        cwd=Path(__file__).resolve().parents[1],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    reopened = json.loads(completed.stdout)
+    assert reopened["task"]["status"] == "RESERVED"
+    assert reopened["task"]["reserved_by"] == EXECUTOR
+    assert reopened["task"]["reservation_version"] == 1
+    assert reopened["events"] == ["TASK_CREATED", "TASK_RESERVED"]
 
 
 def test_sqlite_event_insert_failure_rolls_back_task_reservation(tmp_path):
