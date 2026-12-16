@@ -976,6 +976,8 @@ def test_event_log_is_append_only_and_detects_payload_tampering(tmp_path):
     with sqlite3.connect(db) as conn:
         with pytest.raises(sqlite3.IntegrityError, match="events are append-only"):
             conn.execute("UPDATE events SET actor='tampered' WHERE seq=1")
+        with pytest.raises(sqlite3.IntegrityError, match="events are append-only"):
+            conn.execute("DELETE FROM events WHERE seq=1")
 
     with sqlite3.connect(db) as conn:
         conn.execute("DROP TRIGGER events_no_update")
