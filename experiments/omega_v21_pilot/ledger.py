@@ -349,6 +349,8 @@ class PilotLedger:
     ) -> str:
         now_text = _utc(now)
         conflict_message = None
+        block_event = None
+        block_payload = {}
         receipt_id = None
         with self._transaction() as conn:
             task = self._task(conn, task_id)
@@ -357,50 +359,65 @@ class PilotLedger:
             if actor not in {task["reserved_by"], task["custodian"]}:
                 raise UnauthorizedActor("only the reservation holder or custodian can reconcile")
             existing = destination.lookup(task_id)
-            if existing and existing["fingerprint"] != task["result_fingerprint"]:
+            if existing is not None and not isinstance(existing, dict):
+                conflict_message = f"destination lookup returned invalid item for {task_id}"
+                block_event = "DELIVERY_RECEIPT_INVALID"
+                block_payload = {"source": "lookup", "reason": "item_not_object"}
+            elif existing is not None and existing.get("fingerprint") != task["result_fingerprint"]:
                 conflict_message = f"destination fingerprint conflict for {task_id}"
-                conn.execute(
-                    """UPDATE tasks SET status='BLOCKED',reserved_by=NULL,
-                       reservation_expires_at=NULL,blocker=?,next_condition=?,updated_at=?
-                       WHERE task_id=?""",
-                    (
-                        conflict_message,
-                        "manual reconciliation by task ID and fingerprint; do not resend",
-                        now_text,
-                        task_id,
-                    ),
-                )
-                self._event(
-                    conn, task_id, "DELIVERY_CONFLICT", actor,
-                    {"expected_fingerprint": task["result_fingerprint"],
-                     "destination_fingerprint": existing["fingerprint"],
-                     "next_condition": "manual reconciliation; do not resend",
-                     "next_eligible_task": self._next_eligible_in(conn)},
-                    now_text,
-                )
+                block_event = "DELIVERY_CONFLICT"
+                block_payload = {
+                    "expected_fingerprint": task["result_fingerprint"],
+                    "destination_fingerprint": existing.get("fingerprint"),
+                }
             else:
-                if existing:
-                    receipt_id = existing["receipt_id"]
+                if existing is not None:
+                    receipt_id = existing.get("receipt_id")
                     event_type = "DESTINATION_RECONCILED"
+                    receipt_source = "lookup"
                 else:
                     receipt_id = destination.deliver(
                         task_id, task["result_fingerprint"], task["result_evidence"]
                     )
                     event_type = "DESTINATION_DELIVERED"
+                    receipt_source = "deliver"
+                if not isinstance(receipt_id, str) or not receipt_id.strip():
+                    conflict_message = f"destination returned invalid receipt for {task_id}"
+                    block_event = "DELIVERY_RECEIPT_INVALID"
+                    block_payload = {
+                        "source": receipt_source,
+                        "receipt_type": type(receipt_id).__name__,
+                        "receipt_empty": isinstance(receipt_id, str) and not receipt_id.strip(),
+                    }
+                else:
+                    conn.execute(
+                        "UPDATE tasks SET status='ACKNOWLEDGED',receipt_id=?,updated_at=? WHERE task_id=?",
+                        (receipt_id, now_text, task_id),
+                    )
+                    self._event(
+                        conn, task_id, event_type, actor,
+                        {"receipt_id": receipt_id, "fingerprint": task["result_fingerprint"],
+                         "next_eligible_task": self._next_eligible_in(conn)},
+                        now_text,
+                    )
+                    self._event(conn, task_id, "ACK_RECORDED", actor, {"receipt_id": receipt_id}, now_text)
+            if conflict_message:
+                next_condition = "manual reconciliation by task ID and fingerprint/receipt; do not resend"
                 conn.execute(
-                    "UPDATE tasks SET status='ACKNOWLEDGED',receipt_id=?,updated_at=? WHERE task_id=?",
-                    (receipt_id, now_text, task_id),
+                    """UPDATE tasks SET status='BLOCKED',reserved_by=NULL,
+                       reservation_expires_at=NULL,blocker=?,next_condition=?,updated_at=?
+                       WHERE task_id=?""",
+                    (conflict_message, next_condition, now_text, task_id),
                 )
                 self._event(
-                    conn, task_id, event_type, actor,
-                    {"receipt_id": receipt_id, "fingerprint": task["result_fingerprint"],
+                    conn, task_id, block_event, actor,
+                    {**block_payload, "next_condition": next_condition,
                      "next_eligible_task": self._next_eligible_in(conn)},
                     now_text,
                 )
-                self._event(conn, task_id, "ACK_RECORDED", actor, {"receipt_id": receipt_id}, now_text)
         if conflict_message:
             raise DeliveryConflict(conflict_message)
-        assert receipt_id is not None
+        assert isinstance(receipt_id, str) and receipt_id.strip()
         return receipt_id
 
     def verify(
