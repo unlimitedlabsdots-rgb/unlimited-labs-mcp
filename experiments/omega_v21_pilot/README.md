@@ -10,8 +10,8 @@ PARA-LUMEN-ACEITUNA__RESPUESTA-FARO-DECISION-ALGORITMO-01 (revision 1).
 - No production actions, network adapters, Dropbox writes, permission changes,
   publishing, or deployment.
 - Uses a file-backed temporary SQLite ledger and an in-memory fake destination.
-- Initial pilot is limited to the three acceptance scenarios below. There is no
-  automatic promotion to ten tasks.
+- The ledger enforces a hard maximum of three task IDs and one executor,
+  verifier and custodian trio. There is no automatic promotion to ten tasks.
 
 ## State model
 
