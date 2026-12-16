@@ -450,3 +450,34 @@ def test_file_backed_ledger_reopens_with_durable_state_and_ordered_events(tmp_pa
     with sqlite3.connect(db) as conn:
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_failed_event_append_rolls_back_task_state_atomically(tmp_path, monkeypatch):
+    db = tmp_path / "pilot-atomic-rollback.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-ATOMIC")
+    original_event = PilotLedger._event
+
+    def fail_on_reservation(conn, task_id, event_type, actor, payload, now):
+        if event_type == "TASK_RESERVED":
+            raise RuntimeError("simulated failure before event commit")
+        return original_event(conn, task_id, event_type, actor, payload, now)
+
+    monkeypatch.setattr(PilotLedger, "_event", staticmethod(fail_on_reservation))
+    with pytest.raises(RuntimeError, match="simulated failure"):
+        ledger.reserve(
+            "TASK-ATOMIC",
+            actor=EXECUTOR,
+            now=T0,
+            expires_at="2026-12-16T03:10:00Z",
+        )
+
+    resumed = PilotLedger(db)
+    task = resumed.task("TASK-ATOMIC")
+    assert task["status"] == "ELIGIBLE"
+    assert task["reserved_by"] is None
+    assert task["reservation_version"] == 0
+    assert task["reservation_expires_at"] is None
+    assert [event["event_type"] for event in resumed.events("TASK-ATOMIC")] == [
+        "TASK_CREATED"
+    ]
