@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import tempfile
 from contextlib import contextmanager
@@ -141,6 +142,8 @@ class PilotLedger:
                 );
                 """
             )
+        if os.name == "posix":
+            os.chmod(self.db_path, 0o600)
 
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:
