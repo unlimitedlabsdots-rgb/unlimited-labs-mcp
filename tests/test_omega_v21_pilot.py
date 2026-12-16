@@ -1,3 +1,4 @@
+import sqlite3
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -399,3 +400,53 @@ def test_delivery_fingerprint_conflict_blocks_without_overwrite(tmp_path):
     assert "DESTINATION_RECONCILED" not in event_types
     assert "DESTINATION_DELIVERED" not in event_types
     assert "ACK_RECORDED" not in event_types
+
+
+def test_file_backed_ledger_reopens_with_durable_state_and_ordered_events(tmp_path):
+    db = tmp_path / "pilot-persistence.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-PERSISTENCE")
+    ledger.reserve(
+        "TASK-PERSISTENCE",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+
+    after_restart = PilotLedger(db)
+    fingerprint = "c" * 64
+    evidence = "evidence:survives-reopen"
+    after_restart.record_result(
+        "TASK-PERSISTENCE",
+        actor=EXECUTOR,
+        fingerprint=fingerprint,
+        evidence=evidence,
+        now="2026-12-16T03:01:00Z",
+    )
+    after_second_restart = PilotLedger(db)
+    after_second_restart.set_turn_state(
+        "CONTINUAR",
+        actor=EXECUTOR,
+        now="2026-12-16T03:02:00Z",
+    )
+
+    final_ledger = PilotLedger(db)
+    task = final_ledger.task("TASK-PERSISTENCE")
+    events = final_ledger.events()
+    seqs = [event["seq"] for event in events]
+
+    assert task["status"] == "RESULT_PENDING_ACK"
+    assert task["reservation_version"] == 1
+    assert task["result_fingerprint"] == fingerprint
+    assert task["result_evidence"] == evidence
+    assert seqs == sorted(set(seqs))
+    assert [event["event_type"] for event in events] == [
+        "TASK_CREATED", "TASK_RESERVED", "RESULT_RECORDED", "TURN_STATE"
+    ]
+    assert events[1]["payload"]["reservation_version"] == 1
+    assert events[2]["payload"]["fingerprint"] == fingerprint
+    assert events[3]["payload"]["state"] == "CONTINUAR"
+
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
