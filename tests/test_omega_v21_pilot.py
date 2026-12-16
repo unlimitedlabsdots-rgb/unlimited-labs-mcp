@@ -838,3 +838,42 @@ def test_acknowledged_dependency_waits_for_verification_before_unblocking(tmp_pa
     )
     assert close_event["payload"]["next_eligible_task"] == "TASK-WAITING"
 
+
+
+def test_sqlite_event_insert_failure_rolls_back_task_reservation(tmp_path):
+    db = tmp_path / "pilot-sqlite-append-failure.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-SQLITE-ROLLBACK")
+
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            """
+            CREATE TRIGGER reject_reservation_event
+            BEFORE INSERT ON events
+            WHEN NEW.event_type = 'TASK_RESERVED'
+            BEGIN
+                SELECT RAISE(ABORT, 'simulated SQLite append failure');
+            END;
+            """
+        )
+
+    with pytest.raises(sqlite3.IntegrityError, match="simulated SQLite append failure"):
+        ledger.reserve(
+            "TASK-SQLITE-ROLLBACK",
+            actor=EXECUTOR,
+            now=T0,
+            expires_at="2026-12-16T03:10:00Z",
+        )
+
+    resumed = PilotLedger(db)
+    task = resumed.task("TASK-SQLITE-ROLLBACK")
+    assert task["status"] == "ELIGIBLE"
+    assert task["reserved_by"] is None
+    assert task["reservation_version"] == 0
+    assert task["reservation_expires_at"] is None
+    assert [event["event_type"] for event in resumed.events("TASK-SQLITE-ROLLBACK")] == [
+        "TASK_CREATED"
+    ]
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
