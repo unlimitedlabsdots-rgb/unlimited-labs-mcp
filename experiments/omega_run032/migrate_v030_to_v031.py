@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hashlib
 import os
+import re
 import sqlite3
 from pathlib import Path
 
@@ -29,7 +30,35 @@ def _tables(conn):
 
 
 def _cols(conn, table):
-    return list(conn.execute(f'PRAGMA table_info("{table}")'))
+    return list(conn.execute(f'PRAGMA table_xinfo("{table}")'))
+
+
+def _assert_known_table_ddl(conn, table):
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    if not row or not row[0]:
+        raise MigrationError(f"missing CREATE TABLE definition for {table}")
+    sql = row[0]
+    sql = re.sub(r"'(?:''|[^'])*'", "''", sql)
+    sql = re.sub(r'"(?:""|[^"])*"|\[(?:[^\]]|\]\])*\]', "", sql)
+    sql = re.sub(r"/\*.*?\*/|--[^\n]*", " ", sql, flags=re.S)
+    forbidden = re.search(
+        r"\b(CHECK|REFERENCES|COLLATE|DEFAULT|GENERATED|STRICT|WITHOUT|"
+        r"CONSTRAINT|DEFERRABLE|ON\s+CONFLICT)\b",
+        sql,
+        flags=re.I,
+    )
+    if forbidden:
+        raise MigrationError(f"unsupported custom DDL clause in {table}")
+    has_autoincrement = bool(re.search(r"\bAUTOINCREMENT\b", sql, flags=re.I))
+    if has_autoincrement != (table == "effect_log"):
+        raise MigrationError(f"unexpected AUTOINCREMENT definition in {table}")
+    if conn.execute(f'PRAGMA foreign_key_list("{table}")').fetchall():
+        raise MigrationError(f"unexpected foreign key in {table}")
+    for column in _cols(conn, table):
+        if column[4] is not None or (len(column) > 6 and column[6] != 0):
+            raise MigrationError(f"unexpected default or generated column in {table}")
 
 
 def _unique_sets(conn, table):
@@ -124,6 +153,8 @@ def _assert_v2(conn):
         raise MigrationError("RUN-031 effects primary key is not resource-scoped")
     if [r[1] for r in _cols(conn, "effect_log") if r[5]] != ["seq"]:
         raise MigrationError("unexpected RUN-031 effect_log primary key")
+    for table in ("highwater", "effects", "effect_log", "schema_version"):
+        _assert_known_table_ddl(conn, table)
     required_v2 = {
         "highwater": {"fence"},
         "effects": {"resource_id", "idempotency_key", "payload_hash", "fence", "receipt"},
@@ -160,6 +191,8 @@ def _assert_v030(conn):
         raise MigrationError("unknown RUN-030 effects primary key")
     if [r[1] for r in _cols(conn, "effect_log") if r[5]] != ["seq"]:
         raise MigrationError("unknown RUN-030 effect_log primary key")
+    for table in ("highwater", "effects", "effect_log"):
+        _assert_known_table_ddl(conn, table)
     required_v030 = {
         "highwater": {"fence"},
         "effects": {"resource_id", "payload_hash", "fence", "receipt"},
@@ -253,7 +286,14 @@ def migrate_v030_to_v031(db_path, *, backup_path=None, _test_failpoint=None):
     except FileExistsError as exc:
         raise MigrationError("backup already exists; refusing to overwrite") from exc
 
-    conn = _connect(db_path)
+    try:
+        conn = _connect(db_path)
+    except Exception:
+        try:
+            os.unlink(backup_path)
+        except OSError:
+            pass
+        raise
     try:
         backup = _connect(backup_path)
         try:
