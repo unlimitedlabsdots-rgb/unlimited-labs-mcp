@@ -16,6 +16,7 @@ from experiments.omega_v21_pilot.ledger import (
     InMemoryDestination,
     MissingProof,
     PilotLedger,
+    PilotError,
     PilotLimitExceeded,
     ReservationHeld,
     UnauthorizedActor,
