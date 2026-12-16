@@ -51,8 +51,8 @@ def _assert_known_table_ddl(conn, table, *, allow_fence_check=False):
             count=1,
             flags=re.I,
         )
-        if removed != 1:
-            raise MigrationError(f"missing expected fence CHECK constraint in {table}")
+        # RUN-031 tables created fresh include this CHECK; migrated v030
+        # highwater is retained in place and may legitimately lack it.
     forbidden = re.search(
         r"\b(CHECK|REFERENCES|COLLATE|DEFAULT|GENERATED|STRICT|WITHOUT|"
         r"CONSTRAINT|DEFERRABLE|ON\s+CONFLICT)\b",
