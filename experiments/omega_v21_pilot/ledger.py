@@ -1,6 +1,7 @@
 """Isolated V2.1 continuity pilot ledger. No production or network adapters."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -56,6 +57,7 @@ TURN_STATES = {
     "OBJETIVO CUMPLIDO",
 }
 RESOLVED_TASK_STATES = {"VERIFIED", "CLOSED"}
+ZERO_EVENT_HASH = "0" * 64
 
 
 def _utc(value: str | datetime) -> str:
@@ -138,8 +140,42 @@ class PilotLedger:
                     event_type TEXT NOT NULL,
                     actor TEXT NOT NULL,
                     payload_json TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    prev_hash TEXT NOT NULL DEFAULT '',
+                    event_hash TEXT NOT NULL DEFAULT ''
                 );
+                """
+            )
+            event_columns = {
+                row["name"] for row in conn.execute("PRAGMA table_info(events)").fetchall()
+            }
+            if "prev_hash" not in event_columns:
+                conn.execute("ALTER TABLE events ADD COLUMN prev_hash TEXT NOT NULL DEFAULT ''")
+            if "event_hash" not in event_columns:
+                conn.execute("ALTER TABLE events ADD COLUMN event_hash TEXT NOT NULL DEFAULT ''")
+            rows = conn.execute("SELECT * FROM events ORDER BY seq").fetchall()
+            if rows and all(not row["prev_hash"] and not row["event_hash"] for row in rows):
+                previous = ZERO_EVENT_HASH
+                for row in rows:
+                    digest = self._hash_event(
+                        row["task_id"], row["event_type"], row["actor"],
+                        row["payload_json"], row["created_at"], previous,
+                    )
+                    conn.execute(
+                        "UPDATE events SET prev_hash=?,event_hash=? WHERE seq=?",
+                        (previous, digest, row["seq"]),
+                    )
+                    previous = digest
+            elif not self._verify_event_chain_in(conn):
+                raise PilotError("event audit chain integrity check failed")
+            conn.executescript(
+                """
+                CREATE TRIGGER IF NOT EXISTS events_no_update
+                BEFORE UPDATE ON events
+                BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS events_no_delete
+                BEFORE DELETE ON events
+                BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
                 """
             )
         if os.name == "posix":
@@ -174,7 +210,50 @@ class PilotLedger:
         return row
 
     @staticmethod
+    def _hash_event(
+        task_id: str | None,
+        event_type: str,
+        actor: str,
+        payload_json: str,
+        created_at: str,
+        prev_hash: str,
+    ) -> str:
+        body = {
+            "task_id": task_id,
+            "event_type": event_type,
+            "actor": actor,
+            "payload_json": payload_json,
+            "created_at": created_at,
+            "prev_hash": prev_hash,
+        }
+        encoded = json.dumps(
+            body, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    @classmethod
+    def _verify_event_chain_in(cls, conn: sqlite3.Connection) -> bool:
+        rows = conn.execute("SELECT * FROM events ORDER BY seq").fetchall()
+        previous = ZERO_EVENT_HASH
+        for row in rows:
+            if row["prev_hash"] != previous:
+                return False
+            expected = cls._hash_event(
+                row["task_id"], row["event_type"], row["actor"],
+                row["payload_json"], row["created_at"], row["prev_hash"],
+            )
+            if row["event_hash"] != expected:
+                return False
+            previous = row["event_hash"]
+        return True
+
+    def verify_event_chain(self) -> bool:
+        with self._connection() as conn:
+            return self._verify_event_chain_in(conn)
+
+    @classmethod
     def _event(
+        cls,
         conn: sqlite3.Connection,
         task_id: str | None,
         event_type: str,
@@ -182,9 +261,23 @@ class PilotLedger:
         payload: dict,
         now: str,
     ) -> None:
+        if not cls._verify_event_chain_in(conn):
+            raise PilotError("event audit chain integrity check failed")
+        previous_row = conn.execute(
+            "SELECT event_hash FROM events ORDER BY seq DESC LIMIT 1"
+        ).fetchone()
+        previous = previous_row["event_hash"] if previous_row else ZERO_EVENT_HASH
+        payload_json = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        digest = cls._hash_event(
+            task_id, event_type, actor, payload_json, now, previous
+        )
         conn.execute(
-            "INSERT INTO events(task_id,event_type,actor,payload_json,created_at) VALUES (?,?,?,?,?)",
-            (task_id, event_type, actor, json.dumps(payload, sort_keys=True), now),
+            """INSERT INTO events(
+                task_id,event_type,actor,payload_json,created_at,prev_hash,event_hash
+            ) VALUES (?,?,?,?,?,?,?)""",
+            (task_id, event_type, actor, payload_json, now, previous, digest),
         )
 
     @staticmethod
@@ -543,6 +636,8 @@ class PilotLedger:
 
     def events(self, task_id: str | None = None) -> list[dict]:
         with self._connection() as conn:
+            if not self._verify_event_chain_in(conn):
+                raise PilotError("event audit chain integrity check failed")
             if task_id is None:
                 rows = conn.execute("SELECT * FROM events ORDER BY seq").fetchall()
             else:
