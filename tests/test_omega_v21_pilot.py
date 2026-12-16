@@ -1,3 +1,4 @@
+import sqlite3
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -275,3 +276,75 @@ def test_concurrent_executor_and_custodian_cannot_both_claim_initial_reservation
     assert [event["event_type"] for event in ledger.events("TASK-TWO-ACTORS")] == [
         "TASK_CREATED", "TASK_RESERVED"
     ]
+
+
+
+def test_delivery_reconciles_after_sqlite_ack_write_failure(tmp_path):
+    db = tmp_path / "pilot-ack-failure.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-ACK-FAIL")
+    ledger.reserve(
+        "TASK-ACK-FAIL",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    ledger.record_result(
+        "TASK-ACK-FAIL",
+        actor=EXECUTOR,
+        fingerprint="a" * 64,
+        evidence="evidence:ack-failure",
+        now="2026-12-16T03:01:00Z",
+    )
+    destination = InMemoryDestination()
+
+    # Inject a durable-ledger failure after the destination has accepted delivery.
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            """
+            CREATE TRIGGER fail_ack_record
+            BEFORE INSERT ON events
+            WHEN NEW.event_type = 'ACK_RECORDED'
+            BEGIN
+                SELECT RAISE(ABORT, 'simulated ack write failure');
+            END;
+            """
+        )
+
+    with pytest.raises(sqlite3.IntegrityError, match="simulated ack write failure"):
+        ledger.ensure_delivery(
+            "TASK-ACK-FAIL",
+            actor=CUSTODIAN,
+            destination=destination,
+            now="2026-12-16T03:02:00Z",
+        )
+
+    # The external side effect survived, while the SQLite transaction rolled back.
+    assert destination.delivery_count == 1
+    assert destination.lookup("TASK-ACK-FAIL")["fingerprint"] == "a" * 64
+    assert ledger.task("TASK-ACK-FAIL")["status"] == "RESULT_PENDING_ACK"
+    event_types_after_failure = [
+        event["event_type"] for event in ledger.events("TASK-ACK-FAIL")
+    ]
+    assert "DESTINATION_DELIVERED" not in event_types_after_failure
+    assert "ACK_RECORDED" not in event_types_after_failure
+
+    # A retry must discover the matching destination receipt, not send again.
+    with sqlite3.connect(db) as conn:
+        conn.execute("DROP TRIGGER fail_ack_record")
+
+    receipt = ledger.ensure_delivery(
+        "TASK-ACK-FAIL",
+        actor=CUSTODIAN,
+        destination=destination,
+        now="2026-12-16T03:03:00Z",
+    )
+    assert receipt == destination.lookup("TASK-ACK-FAIL")["receipt_id"]
+    assert destination.delivery_count == 1
+    assert ledger.task("TASK-ACK-FAIL")["status"] == "ACKNOWLEDGED"
+    final_events = [
+        event["event_type"] for event in ledger.events("TASK-ACK-FAIL")
+    ]
+    assert final_events.count("DESTINATION_RECONCILED") == 1
+    assert final_events.count("DESTINATION_DELIVERED") == 0
+    assert final_events.count("ACK_RECORDED") == 1
