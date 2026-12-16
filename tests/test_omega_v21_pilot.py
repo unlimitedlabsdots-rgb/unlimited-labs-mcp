@@ -348,3 +348,86 @@ def test_delivery_reconciles_after_sqlite_ack_write_failure(tmp_path):
     assert final_events.count("DESTINATION_RECONCILED") == 1
     assert final_events.count("DESTINATION_DELIVERED") == 0
     assert final_events.count("ACK_RECORDED") == 1
+
+
+
+def test_delivery_conflict_is_fail_closed_and_rollback_safe(tmp_path):
+    db = tmp_path / "pilot-delivery-conflict.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-CONFLICT")
+    ledger.reserve(
+        "TASK-CONFLICT",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    ledger.record_result(
+        "TASK-CONFLICT",
+        actor=EXECUTOR,
+        fingerprint="a" * 64,
+        evidence="evidence:expected-result",
+        now="2026-12-16T03:01:00Z",
+    )
+    destination = InMemoryDestination()
+    destination.deliver(
+        "TASK-CONFLICT", "b" * 64, "evidence:foreign-result"
+    )
+
+    # Fail the conflict audit event after the ledger has tentatively changed state.
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            """
+            CREATE TRIGGER fail_delivery_conflict
+            BEFORE INSERT ON events
+            WHEN NEW.event_type = 'DELIVERY_CONFLICT'
+            BEGIN
+                SELECT RAISE(ABORT, 'simulated conflict ledger failure');
+            END;
+            """
+        )
+
+    with pytest.raises(sqlite3.IntegrityError, match="simulated conflict ledger failure"):
+        ledger.ensure_delivery(
+            "TASK-CONFLICT",
+            actor=CUSTODIAN,
+            destination=destination,
+            now="2026-12-16T03:02:00Z",
+        )
+
+    # The failed audit transaction must not partially block or acknowledge the task.
+    assert ledger.task("TASK-CONFLICT")["status"] == "RESULT_PENDING_ACK"
+    assert ledger.task("TASK-CONFLICT")["result_fingerprint"] == "a" * 64
+    assert destination.delivery_count == 1
+    assert destination.lookup("TASK-CONFLICT")["fingerprint"] == "b" * 64
+    event_types_after_failure = [
+        event["event_type"] for event in ledger.events("TASK-CONFLICT")
+    ]
+    assert "DELIVERY_CONFLICT" not in event_types_after_failure
+    assert "ACK_RECORDED" not in event_types_after_failure
+    assert "DESTINATION_DELIVERED" not in event_types_after_failure
+
+    # Retry must fail closed, persist the blocker, and never resend the foreign item.
+    with sqlite3.connect(db) as conn:
+        conn.execute("DROP TRIGGER fail_delivery_conflict")
+
+    with pytest.raises(DeliveryConflict, match="destination fingerprint conflict"):
+        ledger.ensure_delivery(
+            "TASK-CONFLICT",
+            actor=CUSTODIAN,
+            destination=destination,
+            now="2026-12-16T03:03:00Z",
+        )
+
+    task = ledger.task("TASK-CONFLICT")
+    assert task["status"] == "BLOCKED"
+    assert task["reserved_by"] is None
+    assert task["result_fingerprint"] == "a" * 64
+    assert "do not resend" in task["next_condition"]
+    assert destination.delivery_count == 1
+    assert destination.lookup("TASK-CONFLICT")["fingerprint"] == "b" * 64
+    final_events = [
+        event["event_type"] for event in ledger.events("TASK-CONFLICT")
+    ]
+    assert final_events.count("DELIVERY_CONFLICT") == 1
+    assert "ACK_RECORDED" not in final_events
+    assert "DESTINATION_DELIVERED" not in final_events
