@@ -137,6 +137,11 @@ def test_blocked_dependency_does_not_stop_independent_task_and_close_requires_pr
     assert ledger.eligible_tasks() == ["INDEPENDENT-TASK"]
     assert ledger.next_eligible_task() == "INDEPENDENT-TASK"
     assert ledger.task("WAITING-TASK")["status"] == "ELIGIBLE"
+    blocked_event = next(
+        event for event in ledger.events("DEPENDENCY")
+        if event["event_type"] == "TASK_BLOCKED"
+    )
+    assert blocked_event["payload"]["next_eligible_task"] == "INDEPENDENT-TASK"
 
     ledger.reserve(
         "INDEPENDENT-TASK",
