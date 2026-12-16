@@ -966,6 +966,60 @@ def test_file_backed_ledger_survives_separate_process_reopen(tmp_path):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")
+def test_event_log_is_append_only_and_detects_payload_tampering(tmp_path):
+    db = tmp_path / "pilot-event-chain.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-HASH-CHAIN")
+    assert ledger.verify_event_chain()
+
+    with sqlite3.connect(db) as conn:
+        with pytest.raises(sqlite3.IntegrityError, match="events are append-only"):
+            conn.execute("UPDATE events SET actor='tampered' WHERE seq=1")
+
+    with sqlite3.connect(db) as conn:
+        conn.execute("DROP TRIGGER events_no_update")
+        conn.execute("UPDATE events SET actor='tampered' WHERE seq=1")
+
+    assert not ledger.verify_event_chain()
+    with pytest.raises(PilotError, match="event audit chain integrity check failed"):
+        ledger.reserve(
+            "TASK-HASH-CHAIN",
+            actor=EXECUTOR,
+            now=T0,
+            expires_at="2026-12-16T03:10:00Z",
+        )
+    assert ledger.task("TASK-HASH-CHAIN")["status"] == "ELIGIBLE"
+    with pytest.raises(PilotError, match="event audit chain integrity check failed"):
+        ledger.events("TASK-HASH-CHAIN")
+
+
+def test_legacy_event_rows_are_migrated_into_hash_chain(tmp_path):
+    db = tmp_path / "pilot-legacy-events.sqlite"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE tasks(task_id TEXT PRIMARY KEY)")
+        conn.execute(
+            """
+            CREATE TABLE events(
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id TEXT REFERENCES tasks(task_id),
+                event_type TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute("INSERT INTO tasks(task_id) VALUES ('LEGACY-TASK')")
+        conn.execute(
+            "INSERT INTO events(task_id,event_type,actor,payload_json,created_at) VALUES (?,?,?,?,?)",
+            ("LEGACY-TASK", "TASK_CREATED", "executor-A", '{"legacy": true}', "2026-12-16T03:00:00Z"),
+        )
+
+    ledger = PilotLedger(db)
+    assert ledger.verify_event_chain()
+    assert ledger.events("LEGACY-TASK")[0]["payload"] == {"legacy": True}
+
+
 def test_ledger_database_file_is_owner_only(tmp_path):
     db = tmp_path / "private-pilot-ledger.sqlite"
     PilotLedger(db)
