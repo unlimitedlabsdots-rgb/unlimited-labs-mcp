@@ -225,3 +225,53 @@ def test_concurrent_reservations_allow_only_one_winner(tmp_path):
     assert [event["event_type"] for event in ledger.events("TASK-RACE")] == [
         "TASK_CREATED", "TASK_RESERVED"
     ]
+
+
+
+def test_concurrent_executor_and_custodian_cannot_both_claim_initial_reservation(tmp_path):
+    db = tmp_path / "pilot-two-actors.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-TWO-ACTORS")
+    barrier = Barrier(2)
+
+    def reserve_once(actor):
+        worker = PilotLedger(db)
+        barrier.wait(timeout=3)
+        try:
+            version = worker.reserve(
+                "TASK-TWO-ACTORS",
+                actor=actor,
+                now=T0,
+                expires_at="2026-12-16T03:10:00Z",
+            )
+            return ("reserved", actor, version)
+        except (UnauthorizedActor, ReservationHeld) as error:
+            return ("rejected", actor, type(error).__name__)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(reserve_once, (EXECUTOR, CUSTODIAN)))
+
+    winners = [item for item in results if item[0] == "reserved"]
+    rejected = [item for item in results if item[0] == "rejected"]
+    assert winners == [("reserved", EXECUTOR, 1)]
+    assert len(rejected) == 1
+    assert rejected[0][1] == CUSTODIAN
+    assert rejected[0][2] in {"UnauthorizedActor", "ReservationHeld"}
+
+    with pytest.raises(UnauthorizedActor):
+        ledger.record_result(
+            "TASK-TWO-ACTORS",
+            actor=CUSTODIAN,
+            fingerprint="custodian-must-not-write",
+            evidence="unauthorized-result",
+            now="2026-12-16T03:01:00Z",
+        )
+
+    task = ledger.task("TASK-TWO-ACTORS")
+    assert task["status"] == "RESERVED"
+    assert task["reserved_by"] == EXECUTOR
+    assert task["reservation_version"] == 1
+    assert task["result_fingerprint"] is None
+    assert [event["event_type"] for event in ledger.events("TASK-TWO-ACTORS")] == [
+        "TASK_CREATED", "TASK_RESERVED"
+    ]
