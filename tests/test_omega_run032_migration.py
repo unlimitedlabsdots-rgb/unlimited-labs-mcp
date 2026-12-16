@@ -316,6 +316,68 @@ class Run032MigrationTests(unittest.TestCase):
         self.assertEqual(next_seq, 901)
         conn.close()
 
+    def test_M21_failed_source_open_removes_reserved_empty_backup(self):
+        self.db.mkdir()
+        with self.assertRaises(sqlite3.OperationalError):
+            self.migrate()
+        self.assertFalse(self.backup.exists())
+
+    def test_M22_unknown_table_constraints_and_options_are_rejected(self):
+        variants = [
+            ("check", """CREATE TABLE effect_log(
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                idempotency_key TEXT NOT NULL UNIQUE,
+                payload_hash TEXT NOT NULL,
+                receipt TEXT NOT NULL CHECK(length(receipt)>0))"""),
+            ("default", """CREATE TABLE effect_log(
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                idempotency_key TEXT NOT NULL UNIQUE,
+                payload_hash TEXT NOT NULL,
+                receipt TEXT NOT NULL DEFAULT 'unexpected')"""),
+            ("collate", """CREATE TABLE effect_log(
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                idempotency_key TEXT COLLATE NOCASE NOT NULL UNIQUE,
+                payload_hash TEXT NOT NULL,
+                receipt TEXT NOT NULL)"""),
+            ("foreign_key", """CREATE TABLE effect_log(
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                idempotency_key TEXT NOT NULL UNIQUE,
+                payload_hash TEXT NOT NULL,
+                receipt TEXT NOT NULL,
+                FOREIGN KEY(seq) REFERENCES effect_log(seq))"""),
+            ("generated", """CREATE TABLE effect_log(
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                idempotency_key TEXT NOT NULL UNIQUE,
+                payload_hash TEXT NOT NULL,
+                receipt TEXT NOT NULL,
+                derived TEXT GENERATED ALWAYS AS (length(receipt)) VIRTUAL)"""),
+            ("strict", """CREATE TABLE effect_log(
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                idempotency_key TEXT NOT NULL UNIQUE,
+                payload_hash TEXT NOT NULL,
+                receipt TEXT NOT NULL) STRICT"""),
+        ]
+        for name, ddl in variants:
+            with self.subTest(name=name):
+                db = self.root / f"{name}.sqlite"
+                backup = self.root / f"{name}.backup"
+                create_v030(db)
+                conn = sqlite3.connect(db)
+                conn.execute("DROP TABLE effect_log")
+                conn.execute(ddl)
+                conn.execute(
+                    "INSERT INTO effect_log(seq,idempotency_key,payload_hash,receipt) "
+                    "VALUES (1,'order-1',?, 'rcpt-old')",
+                    (LEGACY_HASH,),
+                )
+                conn.commit()
+                conn.close()
+                with self.assertRaises(MigrationError):
+                    migrate_v030_to_v031(db, backup_path=backup)
+                conn = sqlite3.connect(db)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM effect_log").fetchone()[0], 1)
+                conn.close()
+
     def test_existing_v2_without_version_marker_is_adopted(self):
         conn = sqlite3.connect(self.db)
         conn.executescript("""
