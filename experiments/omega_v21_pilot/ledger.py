@@ -41,6 +41,11 @@ class MissingDependency(PilotError):
     pass
 
 
+class PilotLimitExceeded(PilotError):
+    pass
+
+
+MAX_INITIAL_TASKS = 3
 TURN_STATES = {
     "CONTINUAR",
     "RELEVO EN ESPERA",
@@ -193,6 +198,16 @@ class PilotLedger:
         if task_id in deps or len(set(deps)) != len(deps):
             raise ValueError("dependencies must be unique and cannot include the task itself")
         with self._transaction() as conn:
+            task_count = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+            if task_count >= MAX_INITIAL_TASKS:
+                raise PilotLimitExceeded(
+                    f"initial V2.1 pilot is limited to {MAX_INITIAL_TASKS} task IDs"
+                )
+            existing_roles = conn.execute(
+                "SELECT DISTINCT executor,verifier,custodian FROM tasks"
+            ).fetchall()
+            if existing_roles and tuple(existing_roles[0]) != roles:
+                raise ValueError("one executor, verifier and custodian must serve the whole pilot")
             for dependency in deps:
                 if conn.execute("SELECT 1 FROM tasks WHERE task_id=?", (dependency,)).fetchone() is None:
                     raise MissingDependency(dependency)
