@@ -342,3 +342,60 @@ def test_delivery_accepted_then_response_lost_reconciles_without_second_send(tmp
     assert "DESTINATION_RECONCILED" in event_types
     assert "ACK_RECORDED" in event_types
     assert "DESTINATION_DELIVERED" not in event_types
+
+
+
+def test_delivery_fingerprint_conflict_blocks_without_overwrite(tmp_path):
+    db = tmp_path / "pilot-fingerprint-conflict.sqlite"
+    ledger = PilotLedger(db)
+    task_id = "TASK-DELIVERY-CONFLICT"
+    _create(ledger, task_id)
+    ledger.reserve(
+        task_id,
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    expected_fingerprint = "a" * 64
+    conflicting_fingerprint = "b" * 64
+    expected_evidence = "evidence:expected-result"
+    conflicting_evidence = "evidence:already-at-destination"
+    ledger.record_result(
+        task_id,
+        actor=EXECUTOR,
+        fingerprint=expected_fingerprint,
+        evidence=expected_evidence,
+        now="2026-12-16T03:01:00Z",
+    )
+
+    destination = InMemoryDestination()
+    existing_receipt = destination.deliver(
+        task_id, conflicting_fingerprint, conflicting_evidence
+    )
+    with pytest.raises(DeliveryConflict):
+        ledger.ensure_delivery(
+            task_id,
+            actor=CUSTODIAN,
+            destination=destination,
+            now="2026-12-16T03:02:00Z",
+        )
+
+    task = ledger.task(task_id)
+    assert task["status"] == "BLOCKED"
+    assert task["result_fingerprint"] == expected_fingerprint
+    assert task["result_evidence"] == expected_evidence
+    assert task["receipt_id"] is None
+    assert task["reserved_by"] is None
+    assert "fingerprint conflict" in task["blocker"]
+    assert "do not resend" in task["next_condition"]
+    assert destination.lookup(task_id) == {
+        "fingerprint": conflicting_fingerprint,
+        "payload": conflicting_evidence,
+        "receipt_id": existing_receipt,
+    }
+    assert destination.delivery_count == 1
+    event_types = [event["event_type"] for event in ledger.events(task_id)]
+    assert "DELIVERY_CONFLICT" in event_types
+    assert "DESTINATION_RECONCILED" not in event_types
+    assert "DESTINATION_DELIVERED" not in event_types
+    assert "ACK_RECORDED" not in event_types
