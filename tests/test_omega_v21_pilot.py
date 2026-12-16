@@ -134,6 +134,7 @@ def test_blocked_dependency_does_not_stop_independent_task_and_close_requires_pr
         next_condition="source evidence restored and hash verified",
         now="2026-12-16T03:01:00Z",
     )
+    assert ledger.eligible_tasks() == ["INDEPENDENT-TASK"]
     assert ledger.next_eligible_task() == "INDEPENDENT-TASK"
     assert ledger.task("WAITING-TASK")["status"] == "ELIGIBLE"
 
