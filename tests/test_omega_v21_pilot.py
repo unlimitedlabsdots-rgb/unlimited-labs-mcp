@@ -1,4 +1,6 @@
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from pathlib import Path
 
 import pytest
@@ -189,3 +191,37 @@ def test_faro_approved_three_task_v21_pilot(tmp_path):
     assert resumed_after_cut.task("TASK-WAITING")["status"] == "ELIGIBLE"
     assert resumed_after_cut.next_eligible_task() is None
     assert destination.delivery_count == 1
+
+
+def test_concurrent_reservations_allow_only_one_winner(tmp_path):
+    db = tmp_path / "pilot-race.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-RACE")
+    barrier = Barrier(2)
+
+    def reserve_once():
+        worker = PilotLedger(db)
+        barrier.wait(timeout=3)
+        try:
+            version = worker.reserve(
+                "TASK-RACE",
+                actor=EXECUTOR,
+                now=T0,
+                expires_at="2026-12-16T03:10:00Z",
+            )
+            return ("reserved", version)
+        except ReservationHeld:
+            return ("held", None)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: reserve_once(), range(2)))
+
+    assert sorted(status for status, _ in results) == ["held", "reserved"]
+    assert [version for status, version in results if status == "reserved"] == [1]
+    task = ledger.task("TASK-RACE")
+    assert task["status"] == "RESERVED"
+    assert task["reserved_by"] == EXECUTOR
+    assert task["reservation_version"] == 1
+    assert [event["event_type"] for event in ledger.events("TASK-RACE")] == [
+        "TASK_CREATED", "TASK_RESERVED"
+    ]
