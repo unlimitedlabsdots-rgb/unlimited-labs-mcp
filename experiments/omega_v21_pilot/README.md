@@ -27,7 +27,7 @@ After expiry, only the assigned custodian may take over, incrementing the
 reservation version. Before retrying an uncertain delivery, the pilot queries
 the destination by ID and fingerprint. An existing matching result is
 acknowledged without a second delivery. A fingerprint conflict blocks the task.
-A task cannot close without proof recorded by the verifier.
+A task cannot close without proof recorded by the verifier. Each state-changing event records the next eligible task ID so the successor can resume without guessing.
 
 A blocked dependency does not prevent independent eligible tasks from
 advancing. Pause states require an explicit impediment, evidence, and next
