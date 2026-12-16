@@ -322,6 +322,12 @@ def migrate_v030_to_v031(db_path, *, backup_path=None, _test_failpoint=None):
         highwater = list(conn.execute(
             "SELECT resource_id,fence FROM highwater ORDER BY resource_id"
         ))
+        # AUTOINCREMENT's high-water mark survives deletions. Copying only
+        # surviving rows into a replacement table would otherwise lower it.
+        legacy_log_sequence_row = conn.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name='effect_log'"
+        ).fetchone()
+        legacy_log_sequence = int(legacy_log_sequence_row[0]) if legacy_log_sequence_row else 0
 
         conn.execute("""CREATE TABLE _run032_effects(
             resource_id TEXT NOT NULL, idempotency_key TEXT NOT NULL,
@@ -351,6 +357,21 @@ def migrate_v030_to_v031(db_path, *, backup_path=None, _test_failpoint=None):
             "SELECT resource_id,fence FROM highwater ORDER BY resource_id"
         )):
             raise MigrationError("post-copy verification failed")
+
+        copied_log_sequence_row = conn.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name='_run032_effect_log'"
+        ).fetchone()
+        copied_log_sequence = int(copied_log_sequence_row[0]) if copied_log_sequence_row else 0
+        if legacy_log_sequence > copied_log_sequence:
+            updated = conn.execute(
+                "UPDATE sqlite_sequence SET seq=? WHERE name='_run032_effect_log'",
+                (legacy_log_sequence,),
+            ).rowcount
+            if not updated:
+                conn.execute(
+                    "INSERT INTO sqlite_sequence(name,seq) VALUES ('_run032_effect_log',?)",
+                    (legacy_log_sequence,),
+                )
 
         conn.execute("DROP TABLE effect_log")
         conn.execute("DROP TABLE effects")
