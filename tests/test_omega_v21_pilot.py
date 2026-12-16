@@ -993,6 +993,11 @@ def test_event_log_is_append_only_and_detects_payload_tampering(tmp_path):
     with pytest.raises(PilotError, match="event audit chain integrity check failed"):
         ledger.events("TASK-HASH-CHAIN")
 
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE events SET prev_hash='',event_hash='' WHERE seq=1")
+    with pytest.raises(PilotError, match="event audit chain integrity check failed"):
+        PilotLedger(db)
+
 
 def test_legacy_event_rows_are_migrated_into_hash_chain(tmp_path):
     db = tmp_path / "pilot-legacy-events.sqlite"
