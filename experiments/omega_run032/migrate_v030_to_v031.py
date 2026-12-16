@@ -354,6 +354,19 @@ def migrate_v030_to_v031(db_path, *, backup_path=None, _test_failpoint=None):
         raise
 
     try:
+        if _test_failpoint == "after_backup":
+            writer = _connect(db_path)
+            try:
+                writer.execute("UPDATE highwater SET fence=10 WHERE resource_id='account-A'")
+            finally:
+                writer.close()
+        elif _test_failpoint == "after_backup_sequence":
+            writer = _connect(db_path)
+            try:
+                writer.execute("UPDATE sqlite_sequence SET seq=900 WHERE name='effect_log'")
+            finally:
+                writer.close()
+
         conn.execute("BEGIN IMMEDIATE")
         names = _tables(conn)
 
