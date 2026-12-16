@@ -91,8 +91,9 @@ class PilotLedger:
 
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = str(db_path)
-        if self.db_path != ":memory:":
-            Path(self.db_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+        if self.db_path == ":memory:":
+            raise ValueError("pilot ledger requires a temporary file so checkpoints survive reopening")
+        Path(self.db_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as conn:
             conn.executescript(
                 """
@@ -119,7 +120,7 @@ class PilotLedger:
                 );
                 CREATE TABLE IF NOT EXISTS events(
                     seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                    task_id TEXT,
+                    task_id TEXT REFERENCES tasks(task_id),
                     event_type TEXT NOT NULL,
                     actor TEXT NOT NULL,
                     payload_json TEXT NOT NULL,
@@ -305,6 +306,8 @@ class PilotLedger:
         now: str | datetime,
     ) -> str:
         now_text = _utc(now)
+        conflict_message = None
+        receipt_id = None
         with self._transaction() as conn:
             task = self._task(conn, task_id)
             if task["status"] != "RESULT_PENDING_ACK":
@@ -312,27 +315,49 @@ class PilotLedger:
             if actor not in {task["reserved_by"], task["custodian"]}:
                 raise UnauthorizedActor("only the reservation holder or custodian can reconcile")
             existing = destination.lookup(task_id)
-            if existing:
-                if existing["fingerprint"] != task["result_fingerprint"]:
-                    raise DeliveryConflict(f"destination fingerprint conflict for {task_id}")
-                receipt_id = existing["receipt_id"]
-                event_type = "DESTINATION_RECONCILED"
-            else:
-                receipt_id = destination.deliver(
-                    task_id, task["result_fingerprint"], task["result_evidence"]
+            if existing and existing["fingerprint"] != task["result_fingerprint"]:
+                conflict_message = f"destination fingerprint conflict for {task_id}"
+                conn.execute(
+                    """UPDATE tasks SET status='BLOCKED',reserved_by=NULL,
+                       reservation_expires_at=NULL,blocker=?,next_condition=?,updated_at=?
+                       WHERE task_id=?""",
+                    (
+                        conflict_message,
+                        "manual reconciliation by task ID and fingerprint; do not resend",
+                        now_text,
+                        task_id,
+                    ),
                 )
-                event_type = "DESTINATION_DELIVERED"
-            conn.execute(
-                "UPDATE tasks SET status='ACKNOWLEDGED',receipt_id=?,updated_at=? WHERE task_id=?",
-                (receipt_id, now_text, task_id),
-            )
-            self._event(
-                conn, task_id, event_type, actor,
-                {"receipt_id": receipt_id, "fingerprint": task["result_fingerprint"]},
-                now_text,
-            )
-            self._event(conn, task_id, "ACK_RECORDED", actor, {"receipt_id": receipt_id}, now_text)
-            return receipt_id
+                self._event(
+                    conn, task_id, "DELIVERY_CONFLICT", actor,
+                    {"expected_fingerprint": task["result_fingerprint"],
+                     "destination_fingerprint": existing["fingerprint"],
+                     "next_condition": "manual reconciliation; do not resend"},
+                    now_text,
+                )
+            else:
+                if existing:
+                    receipt_id = existing["receipt_id"]
+                    event_type = "DESTINATION_RECONCILED"
+                else:
+                    receipt_id = destination.deliver(
+                        task_id, task["result_fingerprint"], task["result_evidence"]
+                    )
+                    event_type = "DESTINATION_DELIVERED"
+                conn.execute(
+                    "UPDATE tasks SET status='ACKNOWLEDGED',receipt_id=?,updated_at=? WHERE task_id=?",
+                    (receipt_id, now_text, task_id),
+                )
+                self._event(
+                    conn, task_id, event_type, actor,
+                    {"receipt_id": receipt_id, "fingerprint": task["result_fingerprint"]},
+                    now_text,
+                )
+                self._event(conn, task_id, "ACK_RECORDED", actor, {"receipt_id": receipt_id}, now_text)
+        if conflict_message:
+            raise DeliveryConflict(conflict_message)
+        assert receipt_id is not None
+        return receipt_id
 
     def verify(
         self,
