@@ -842,6 +842,41 @@ def test_acknowledged_dependency_waits_for_verification_before_unblocking(tmp_pa
 
 
 
+def test_committed_ledger_state_survives_abrupt_writer_process_exit(tmp_path):
+    db = tmp_path / "pilot-abrupt-process-exit.sqlite"
+    task_id = "TASK-ABRUPT-EXIT"
+    script = (
+        "import os, sys; "
+        "from experiments.omega_v21_pilot.ledger import PilotLedger; "
+        "ledger = PilotLedger(sys.argv[1]); "
+        "ledger.create_task(sys.argv[2], input_evidence='input', "
+        "acceptance_condition='accept', executor='executor-A', "
+        "verifier='verifier-B', custodian='custodian-C', "
+        "now='2026-12-16T03:00:00Z'); "
+        "ledger.reserve(sys.argv[2], actor='executor-A', "
+        "now='2026-12-16T03:00:00Z', "
+        "expires_at='2026-12-16T03:10:00Z'); "
+        "os._exit(23)"
+    )
+    child = subprocess.run(
+        [sys.executable, "-c", script, str(db), task_id],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert child.returncode == 23
+
+    resumed = PilotLedger(db)
+    task = resumed.task(task_id)
+    assert task["status"] == "RESERVED"
+    assert task["reserved_by"] == "executor-A"
+    assert task["reservation_version"] == 1
+    assert [event["event_type"] for event in resumed.events(task_id)] == [
+        "TASK_CREATED", "TASK_RESERVED"
+    ]
+
+
 def test_file_backed_ledger_survives_separate_process_reopen(tmp_path):
     db = tmp_path / "pilot-separate-process.sqlite"
     ledger = PilotLedger(db)
