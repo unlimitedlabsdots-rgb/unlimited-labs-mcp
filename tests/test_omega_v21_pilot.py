@@ -963,6 +963,13 @@ def test_file_backed_ledger_survives_separate_process_reopen(tmp_path):
     assert reopened["events"] == ["TASK_CREATED", "TASK_RESERVED"]
 
 
+def test_ledger_rejects_database_path_outside_system_temp_directory(tmp_path):
+    outside_path = Path(__file__).resolve().parents[1] / "outside-pilot-ledger.sqlite"
+    with pytest.raises(ValueError, match="system temporary directory"):
+        PilotLedger(outside_path)
+    assert not outside_path.exists()
+
+
 def test_sqlite_event_insert_failure_rolls_back_task_reservation(tmp_path):
     db = tmp_path / "pilot-sqlite-append-failure.sqlite"
     ledger = PilotLedger(db)
