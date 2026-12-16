@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -48,11 +49,14 @@ def _resolve_profile_path(value: str, root: Path, source_root: Path) -> Path:
 
 def _verify_corpus(source_root: Path, config: dict) -> dict:
     manifest_rel = config.get("manifest")
-    if not manifest_rel:
+    if not isinstance(manifest_rel, str) or not manifest_rel:
         return {"verified": False, "error": "manifest_path_not_configured"}
     try:
         source_root_resolved = source_root.resolve()
-        manifest_path = (source_root / manifest_rel).resolve()
+        manifest_candidate = source_root / manifest_rel
+        if manifest_candidate.is_symlink():
+            return {"verified": False, "error": "manifest_symlink_not_allowed"}
+        manifest_path = manifest_candidate.resolve()
         manifest_path.relative_to(source_root_resolved)
     except (OSError, RuntimeError, ValueError):
         return {"verified": False, "error": "manifest_path_unresolvable_or_outside_source_root"}
@@ -62,41 +66,80 @@ def _verify_corpus(source_root: Path, config: dict) -> dict:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         return {"verified": False, "manifest_path": str(manifest_path), "error": f"manifest_unreadable:{type(exc).__name__}"}
+    if not isinstance(manifest, dict):
+        return {"verified": False, "manifest_path": str(manifest_path), "error": "manifest_root_not_object"}
 
     packs = manifest.get("packs")
     if not isinstance(packs, list):
         return {"verified": False, "manifest_path": str(manifest_path), "error": "manifest_packs_not_list"}
-    expected_count = int(config.get("expected_pack_count", -1))
-    expected_bytes = int(config.get("expected_total_bytes", -1))
+    try:
+        expected_count = int(config.get("expected_pack_count", -1))
+        expected_bytes = int(config.get("expected_total_bytes", -1))
+    except (TypeError, ValueError):
+        return {"verified": False, "manifest_path": str(manifest_path), "error": "invalid_expected_corpus_limits"}
+    if expected_count < 0 or expected_bytes < 0:
+        return {"verified": False, "manifest_path": str(manifest_path), "error": "invalid_expected_corpus_limits"}
+
     actual_bytes = 0
     errors = []
+    declared_count = manifest.get("packCount")
+    declared_bytes = manifest.get("totalBytes")
+    if type(declared_count) is not int or declared_count != expected_count:
+        errors.append("manifest_pack_count_mismatch")
+    if type(declared_bytes) is not int or declared_bytes != expected_bytes:
+        errors.append("manifest_total_bytes_mismatch")
+
+    seen_paths = set()
     for item in packs:
         if not isinstance(item, dict) or not isinstance(item.get("path"), str):
             errors.append("invalid_pack_entry")
             continue
-        rel = Path(item["path"])
-        if rel.is_absolute() or ".." in rel.parts:
-            errors.append(f"unsafe_pack_path:{item['path']}")
+        raw_path = item["path"]
+        rel = Path(raw_path)
+        if (
+            not raw_path
+            or rel.is_absolute()
+            or "\\" in raw_path
+            or "\\0" in raw_path
+            or any(part in ("", ".", "..") for part in raw_path.split("/"))
+        ):
+            errors.append(f"unsafe_pack_path:{raw_path}")
             continue
+        normalized_path = rel.as_posix()
+        if normalized_path in seen_paths:
+            errors.append(f"duplicate_pack_path:{raw_path}")
+            continue
+        seen_paths.add(normalized_path)
         try:
-            pack_path = (source_root / rel).resolve()
+            candidate = source_root / rel
+            current = source_root
+            for part in rel.parts:
+                current = current / part
+                if current.is_symlink():
+                    raise ValueError("symlink pack path")
+            pack_path = candidate.resolve()
             pack_path.relative_to(source_root_resolved)
         except (OSError, RuntimeError, ValueError):
-            errors.append(f"pack_outside_or_unresolvable:{item['path']}")
+            errors.append(f"pack_outside_or_unresolvable:{raw_path}")
             continue
         if not _is_file(pack_path):
-            errors.append(f"pack_missing_or_unreadable:{item['path']}")
+            errors.append(f"pack_missing_or_unreadable:{raw_path}")
             continue
         try:
             size = pack_path.stat().st_size
             actual_bytes += size
-            if size != item.get("bytes"):
-                errors.append(f"pack_size_mismatch:{item['path']}")
+            item_bytes = item.get("bytes")
+            if type(item_bytes) is not int or item_bytes < 0:
+                errors.append(f"invalid_pack_size:{raw_path}")
+            elif size != item_bytes:
+                errors.append(f"pack_size_mismatch:{raw_path}")
             expected_hash = item.get("sha256")
-            if not isinstance(expected_hash, str) or _sha256(pack_path) != expected_hash.lower():
-                errors.append(f"pack_hash_mismatch:{item['path']}")
+            if not isinstance(expected_hash, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected_hash):
+                errors.append(f"invalid_pack_hash:{raw_path}")
+            elif _sha256(pack_path) != expected_hash.lower():
+                errors.append(f"pack_hash_mismatch:{raw_path}")
         except OSError:
-            errors.append(f"pack_read_error:{item['path']}")
+            errors.append(f"pack_read_error:{raw_path}")
     if len(packs) != expected_count:
         errors.append(f"pack_count_mismatch:{len(packs)}!={expected_count}")
     if actual_bytes != expected_bytes:
