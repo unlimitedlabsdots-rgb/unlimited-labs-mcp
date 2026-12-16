@@ -283,6 +283,8 @@ class PilotLedger:
             task = self._task(conn, task_id)
             if task["status"] != "RESERVED":
                 raise InvalidTransition(f"cannot record result in state {task['status']}")
+            if task["reservation_expires_at"] <= now_text:
+                raise ReservationHeld("reservation expired; assigned custodian must take over")
             if actor != task["reserved_by"]:
                 raise UnauthorizedActor("only the current reservation holder can record the result")
             conn.execute(
