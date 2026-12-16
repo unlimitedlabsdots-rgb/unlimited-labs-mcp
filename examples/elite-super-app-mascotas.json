@@ -12,6 +12,39 @@
   },
   "next_allowed_phase": "source-recovery-and-reproducible-build",
   "continuous_improvement": true,
-  "truth_policy": ["detectado", "probado", "implementado", "publicado", "verificado_en_dispositivo"],
-  "required_gates": ["security", "performance", "quality", "accessibility", "release", "rollback"]
+  "truth_policy": [
+    "detectado",
+    "probado",
+    "implementado",
+    "publicado",
+    "verificado_en_dispositivo"
+  ],
+  "required_gates": [
+    "security",
+    "performance",
+    "quality",
+    "accessibility",
+    "release",
+    "rollback"
+  ],
+  "source_required_paths": [
+    "package.json",
+    "app.config.ts",
+    "app/_layout.tsx",
+    "app/(tabs)/_layout.tsx"
+  ],
+  "source_repository": "https://github.com/unlimitedlabsdots-rgb/supermascotas-next",
+  "corpus": {
+    "manifest": "assets/knowledge/manifest.json",
+    "expected_pack_count": 45,
+    "expected_total_bytes": 1113273480
+  },
+  "gate_statuses": {
+    "security": "not_run",
+    "performance": "not_run",
+    "quality": "not_run",
+    "accessibility": "not_run",
+    "release": "not_run",
+    "rollback": "not_run"
+  }
 }
