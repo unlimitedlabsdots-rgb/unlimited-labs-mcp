@@ -595,3 +595,143 @@ def test_success_path_event_payloads_match_materialized_task(tmp_path):
     assert by_type["ACCEPTANCE_VERIFIED"]["payload"]["proof"] == task["acceptance_proof"]
     assert by_type["TASK_CLOSED"]["payload"]["proof"] == task["acceptance_proof"]
     assert [event["seq"] for event in events] == sorted(event["seq"] for event in events)
+
+
+def test_task_created_event_projects_input_roles_dependencies_and_eligibility(tmp_path):
+    ledger = PilotLedger(tmp_path / "pilot-created-projection.sqlite")
+    _create(ledger, "TASK-CREATED")
+    event = ledger.events("TASK-CREATED")[0]
+    task = ledger.task("TASK-CREATED")
+
+    assert event["event_type"] == "TASK_CREATED"
+    assert event["payload"]["input_evidence"] == task["input_evidence"]
+    assert event["payload"]["acceptance_condition"] == task["acceptance_condition"]
+    assert event["payload"]["executor"] == task["executor"]
+    assert event["payload"]["verifier"] == task["verifier"]
+    assert event["payload"]["custodian"] == task["custodian"]
+    assert event["payload"]["dependencies"] == task["dependencies"]
+    assert event["payload"]["next_eligible_task"] == "TASK-CREATED"
+
+
+def test_reservation_takeover_and_result_events_project_materialized_state(tmp_path):
+    ledger = PilotLedger(tmp_path / "pilot-reservation-projection.sqlite")
+    _create(ledger, "TASK-A")
+    _create(ledger, "TASK-B")
+    ledger.reserve(
+        "TASK-A", actor=EXECUTOR, now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    events = ledger.events("TASK-A")
+    reserved = next(item for item in events if item["event_type"] == "TASK_RESERVED")
+    task = ledger.task("TASK-A")
+    assert reserved["payload"]["reservation_version"] == task["reservation_version"]
+    assert reserved["payload"]["expires_at"] == task["reservation_expires_at"]
+    assert reserved["payload"]["input_evidence"] == task["input_evidence"]
+    assert reserved["payload"]["acceptance_condition"] == task["acceptance_condition"]
+    assert reserved["payload"]["next_eligible_task"] == "TASK-B"
+
+    ledger.reserve(
+        "TASK-A", actor=CUSTODIAN, now="2026-12-16T03:11:00Z",
+        expires_at="2026-12-16T03:21:00Z",
+    )
+    takeover = next(
+        item for item in ledger.events("TASK-A")
+        if item["event_type"] == "RESERVATION_TAKEOVER"
+    )
+    task = ledger.task("TASK-A")
+    assert takeover["payload"]["reservation_version"] == task["reservation_version"]
+    assert takeover["payload"]["expires_at"] == task["reservation_expires_at"]
+    assert takeover["payload"]["next_eligible_task"] == "TASK-B"
+
+    ledger.record_result(
+        "TASK-A", actor=CUSTODIAN, fingerprint="a" * 64,
+        evidence="evidence:task-a", now="2026-12-16T03:12:00Z",
+    )
+    result_event = next(
+        item for item in ledger.events("TASK-A")
+        if item["event_type"] == "RESULT_RECORDED"
+    )
+    task = ledger.task("TASK-A")
+    assert result_event["payload"]["fingerprint"] == task["result_fingerprint"]
+    assert result_event["payload"]["evidence"] == task["result_evidence"]
+    assert result_event["payload"]["reservation_version"] == task["reservation_version"]
+    assert result_event["payload"]["next_eligible_task"] == "TASK-B"
+
+
+def test_delivery_ack_verification_and_close_events_project_receipt_and_proof(tmp_path):
+    ledger = PilotLedger(tmp_path / "pilot-ack-projection.sqlite")
+    task_id = "TASK-ACK-PROJECTION"
+    _create(ledger, task_id)
+    ledger.reserve(
+        task_id, actor=EXECUTOR, now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    fingerprint = "c" * 64
+    evidence = "evidence:ack-projection"
+    ledger.record_result(
+        task_id, actor=EXECUTOR, fingerprint=fingerprint,
+        evidence=evidence, now="2026-12-16T03:01:00Z",
+    )
+    destination = InMemoryDestination()
+    receipt = destination.deliver(task_id, fingerprint, evidence)
+    ledger.ensure_delivery(
+        task_id, actor=CUSTODIAN, destination=destination,
+        now="2026-12-16T03:02:00Z",
+    )
+    task = ledger.task(task_id)
+    events = ledger.events(task_id)
+    reconciled = next(
+        item for item in events if item["event_type"] == "DESTINATION_RECONCILED"
+    )
+    ack = next(item for item in events if item["event_type"] == "ACK_RECORDED")
+    assert task["receipt_id"] == receipt
+    assert reconciled["payload"]["receipt_id"] == task["receipt_id"]
+    assert reconciled["payload"]["fingerprint"] == task["result_fingerprint"]
+    assert ack["payload"]["receipt_id"] == task["receipt_id"]
+
+    proof = "acceptance:ack-projection"
+    ledger.verify(
+        task_id, actor=VERIFIER, proof=proof, now="2026-12-16T03:03:00Z"
+    )
+    verified = next(
+        item for item in ledger.events(task_id)
+        if item["event_type"] == "ACCEPTANCE_VERIFIED"
+    )
+    assert verified["payload"]["proof"] == ledger.task(task_id)["acceptance_proof"]
+
+    ledger.close(
+        task_id, actor=EXECUTOR, proof=proof, now="2026-12-16T03:04:00Z"
+    )
+    closed = next(
+        item for item in ledger.events(task_id) if item["event_type"] == "TASK_CLOSED"
+    )
+    assert closed["payload"]["proof"] == ledger.task(task_id)["acceptance_proof"]
+    assert ledger.task(task_id)["status"] == "CLOSED"
+
+
+def test_turn_state_event_records_state_and_post_transition_eligibility(tmp_path):
+    ledger = PilotLedger(tmp_path / "pilot-turn-state-projection.sqlite")
+    _create(ledger, "TASK-TURN")
+    ledger.set_turn_state("CONTINUAR", actor=EXECUTOR, now=T0)
+    continuing = ledger.events()[-1]
+    assert continuing["event_type"] == "TURN_STATE"
+    assert continuing["task_id"] is None
+    assert continuing["payload"]["state"] == "CONTINUAR"
+    assert continuing["payload"]["next_eligible_task"] == "TASK-TURN"
+
+    ledger.reserve(
+        "TASK-TURN", actor=EXECUTOR, now="2026-12-16T03:01:00Z",
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    ledger.set_turn_state(
+        "RELEVO EN ESPERA", actor=EXECUTOR, now="2026-12-16T03:02:00Z",
+        impediment="synthetic pending handoff",
+        evidence="event:TASK_RESERVED",
+        next_condition="custodian reviews the reserved task",
+    )
+    paused = ledger.events()[-1]
+    assert paused["payload"]["state"] == "RELEVO EN ESPERA"
+    assert paused["payload"]["impediment"] == "synthetic pending handoff"
+    assert paused["payload"]["evidence"] == "event:TASK_RESERVED"
+    assert paused["payload"]["next_condition"] == "custodian reviews the reserved task"
+    assert paused["payload"]["next_eligible_task"] is None
