@@ -100,7 +100,7 @@ def _verify_corpus(source_root: Path, config: dict) -> dict:
             not raw_path
             or rel.is_absolute()
             or "\\" in raw_path
-            or "\\0" in raw_path
+            or chr(0) in raw_path
             or any(part in ("", ".", "..") for part in raw_path.split("/"))
         ):
             errors.append(f"unsafe_pack_path:{raw_path}")
