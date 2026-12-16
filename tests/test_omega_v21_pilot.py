@@ -275,3 +275,70 @@ def test_concurrent_executor_and_custodian_cannot_both_claim_initial_reservation
     assert [event["event_type"] for event in ledger.events("TASK-TWO-ACTORS")] == [
         "TASK_CREATED", "TASK_RESERVED"
     ]
+
+
+
+def test_delivery_accepted_then_response_lost_reconciles_without_second_send(tmp_path):
+    db = tmp_path / "pilot-ambiguous-ack.sqlite"
+    ledger = PilotLedger(db)
+    _create(ledger, "TASK-DELIVERY-AMBIGUOUS")
+    ledger.reserve(
+        "TASK-DELIVERY-AMBIGUOUS",
+        actor=EXECUTOR,
+        now=T0,
+        expires_at="2026-12-16T03:10:00Z",
+    )
+    fingerprint = "a" * 64
+    evidence = "evidence:accepted-but-response-lost"
+    ledger.record_result(
+        "TASK-DELIVERY-AMBIGUOUS",
+        actor=EXECUTOR,
+        fingerprint=fingerprint,
+        evidence=evidence,
+        now="2026-12-16T03:01:00Z",
+    )
+
+    class LostResponseDestination(InMemoryDestination):
+        def __init__(self):
+            super().__init__()
+            self.drop_response = True
+
+        def deliver(self, task_id, fingerprint, payload):
+            receipt = super().deliver(task_id, fingerprint, payload)
+            if self.drop_response:
+                self.drop_response = False
+                raise TimeoutError("simulated lost response after accepted delivery")
+            return receipt
+
+    destination = LostResponseDestination()
+    with pytest.raises(TimeoutError, match="simulated lost response"):
+        ledger.ensure_delivery(
+            "TASK-DELIVERY-AMBIGUOUS",
+            actor=EXECUTOR,
+            destination=destination,
+            now="2026-12-16T03:02:00Z",
+        )
+
+    after_lost_response = ledger.task("TASK-DELIVERY-AMBIGUOUS")
+    assert after_lost_response["status"] == "RESULT_PENDING_ACK"
+    assert after_lost_response["receipt_id"] is None
+    assert destination.delivery_count == 1
+    assert [event["event_type"] for event in ledger.events("TASK-DELIVERY-AMBIGUOUS")] == [
+        "TASK_CREATED", "TASK_RESERVED", "RESULT_RECORDED"
+    ]
+
+    receipt = ledger.ensure_delivery(
+        "TASK-DELIVERY-AMBIGUOUS",
+        actor=CUSTODIAN,
+        destination=destination,
+        now="2026-12-16T03:03:00Z",
+    )
+    assert receipt == f"receipt:TASK-DELIVERY-AMBIGUOUS:{fingerprint[:12]}"
+    assert destination.delivery_count == 1
+    final_task = ledger.task("TASK-DELIVERY-AMBIGUOUS")
+    assert final_task["status"] == "ACKNOWLEDGED"
+    assert final_task["receipt_id"] == receipt
+    event_types = [event["event_type"] for event in ledger.events("TASK-DELIVERY-AMBIGUOUS")]
+    assert "DESTINATION_RECONCILED" in event_types
+    assert "ACK_RECORDED" in event_types
+    assert "DESTINATION_DELIVERED" not in event_types
