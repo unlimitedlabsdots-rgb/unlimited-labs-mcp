@@ -35,9 +35,9 @@ def test_skill_validator_uses_isolated_interpreter_and_minimal_environment(tmp_p
     validator_dir.mkdir()
     validator = validator_dir / "quick_validate.py"
     validator.write_text(
-        "import json, os, sys\n"
+        "import json, os, sys\\n"
         "print(json.dumps({'isolated': sys.flags.isolated, 'cwd': os.getcwd(), "
-        "'env': dict(os.environ), 'args': sys.argv[1:]}))\n",
+        "'env': dict(os.environ), 'args': sys.argv[1:]}))\\n",
         encoding="utf-8",
     )
     skill = tmp_path / "skill"
@@ -65,8 +65,28 @@ def test_skill_validator_timeout_is_reported(tmp_path, monkeypatch):
     import unlimited_labs_mcp.server as server
 
     validator = tmp_path / "slow_validator.py"
-    validator.write_text("import time; time.sleep(2)\n", encoding="utf-8")
+    validator.write_text("import time; time.sleep(2)\\n", encoding="utf-8")
     monkeypatch.setattr(server, "SKILL_VALIDATOR_TIMEOUT", 0.05)
     probe = server.run_skill_validator(tmp_path, validator)
     assert probe["returncode"] is None
     assert probe["error"] == "timeout"
+
+
+def test_dropbox_shared_link_uses_no_one_audience(monkeypatch):
+    from unlimited_labs_mcp.dropbox_adapter import DropboxAdapter
+
+    captured = {}
+    def fake_call(self, endpoint, payload):
+        captured["endpoint"] = endpoint
+        captured["payload"] = payload
+        return {"ok": True}
+
+    monkeypatch.setattr(DropboxAdapter, "call", fake_call)
+    result = DropboxAdapter(token="test-token").shared_link("/private/report.txt")
+
+    assert result == {"ok": True}
+    assert captured["endpoint"] == "sharing/create_shared_link_with_settings"
+    assert captured["payload"]["path"] == "/private/report.txt"
+    assert captured["payload"]["settings"]["audience"] == {".tag": "no_one"}
+    assert captured["payload"]["settings"]["access"] == {".tag": "viewer"}
+    assert captured["payload"]["settings"]["allow_download"] is False
