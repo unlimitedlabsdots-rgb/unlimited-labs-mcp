@@ -125,8 +125,8 @@ def continuous_improvement_check(project_path: str) -> dict[str, Any]:
 
 @mcp.tool()
 def dropbox_call(operation: str, path: str = "", query: str = "", recursive: bool = False, content: str = "", dry_run: bool = True) -> dict[str, Any]:
-    """Puerta Dropbox opcional: account/list/search/metadata/revisions/shared_link/create_folder/create_text; mutaciones exigen dry_run=false."""
-    read_ops={"account","list","search","metadata","revisions"}; write_ops={"shared_link","create_folder","create_text"}
+    """Puerta Dropbox opcional: account/list/search/metadata/revisions/shared_links/shared_link/create_folder/create_text; mutaciones exigen dry_run=false."""
+    read_ops={"account","list","search","metadata","revisions","shared_links"}; write_ops={"shared_link","create_folder","create_text"}
     if operation not in read_ops|write_ops: raise ValueError(f"operation debe ser una de {sorted(read_ops|write_ops)}")
     if operation in write_ops and dry_run: return result(dry_run=True, operation=operation, would_change=True)
     d=DropboxAdapter()
@@ -135,6 +135,7 @@ def dropbox_call(operation: str, path: str = "", query: str = "", recursive: boo
     elif operation=="search": data=d.search(query,path)
     elif operation=="metadata": data=d.metadata(path)
     elif operation=="revisions": data=d.revisions(path)
+    elif operation=="shared_links": data=d.shared_links(path)
     elif operation=="shared_link": data=d.shared_link(path)
     elif operation=="create_folder": data=d.create_folder(path)
     else: data=d.create_text(path,content)
