@@ -46,3 +46,7 @@ Cuenta actual, listado recursivo, búsqueda, metadatos, revisiones, enlaces comp
 ## Seguridad y evidencia
 
 Las rutas locales quedan limitadas a `UNLIMITED_LABS_WORKSPACE`. Se registran eventos sin secretos en `.unlimited-labs/audit.jsonl`. Antes de mutar proyectos usa `project_snapshot`; cada release debe añadir SBOM, hash, métricas, pruebas y rollback. Los informes distinguen estado de verdad y no convierten cadenas detectadas en funciones probadas.
+
+### Shared links de Dropbox — SEC-235
+
+La operación `dropbox_call(shared_link)` crea enlaces con audiencia `no_one`, acceso `viewer` y descargas deshabilitadas. El enlace no concede acceso a personas nuevas: solo podrán abrirlo quienes ya tengan permiso sobre el archivo o carpeta. No se debe cambiar a audiencia pública, de equipo o con contraseña sin una decisión explícita de producto y revisión de seguridad. Dropbox establece que omitir `settings` hace que la visibilidad solicitada por defecto sea pública, sujeta a las políticas del equipo/carpeta.
