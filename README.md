@@ -29,7 +29,9 @@ En un host MCP por stdio, configura el comando con el entorno anterior. Para ins
 
 ## Herramientas principales
 
-`system_capabilities`, `project_inventory`, `project_snapshot`, `verify_hash`, `apk_static_audit`, `apk_reconstruction_gate`, `qa_probe`, `media_route`, `tts_job_spec`, `skill_validate`, `continuous_improvement_check` y `dropbox_call`.
+`system_capabilities`, `project_inventory`, `project_snapshot`, `verify_hash`, `apk_static_audit`, `apk_reconstruction_gate`, `media_route`, `tts_job_spec`, `skill_validate`, `continuous_improvement_check` y `dropbox_call`.
+
+La herramienta pública `qa_probe` fue retirada: no se expone ejecución de comandos arbitrarios controlados por el cliente MCP. `run_probe` permanece como helper interno para el validador fijo `skill_validate`; no debe reutilizarse como herramienta pública.
 
 ## Pruebas multimedia
 
