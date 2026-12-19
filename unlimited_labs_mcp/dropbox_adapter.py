@@ -20,6 +20,9 @@ class DropboxAdapter:
         return self.call("files/search_v2", {"query": query, "options": {"path": path, "max_results": 100}})
     def metadata(self, path: str): return self.call("files/get_metadata", {"path": path})
     def revisions(self, path: str): return self.call("files/list_revisions", {"path": path, "limit": 100})
+    def shared_links(self, path: str):
+        """Read direct shared links for a path; does not create or modify links."""
+        return self.call("sharing/list_shared_links", {"path": path, "direct_only": True})
     def shared_link(self, path: str):
         """Create a link that grants no new audience; existing file permissions still apply."""
         settings = {
