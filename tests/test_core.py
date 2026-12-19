@@ -26,6 +26,16 @@ def test_public_qa_probe_is_not_exposed():
     assert not hasattr(server, "qa_probe")
 
 
+def test_mcp_tool_registry_does_not_expose_qa_probe():
+    import asyncio
+    import unlimited_labs_mcp.server as server
+
+    tools = asyncio.run(server.mcp.list_tools())
+    names = {tool.name for tool in tools}
+    assert "qa_probe" not in names
+    assert "skill_validate" in names
+
+
 def test_skill_validator_uses_isolated_interpreter_and_minimal_environment(tmp_path, monkeypatch):
     import json
     import sys
