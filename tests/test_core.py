@@ -18,3 +18,10 @@ def test_dropbox_dry_run(monkeypatch):
     from unlimited_labs_mcp.server import dropbox_call
     r=dropbox_call("create_folder", "/x", dry_run=True)
     assert r["dry_run"] and r["would_change"]
+
+def test_public_qa_probe_is_not_exposed():
+    # The server may retain its fixed-command run_probe helper for skill_validate,
+    # but must not export a client-controlled arbitrary command runner.
+    import unlimited_labs_mcp.server as server
+    assert not hasattr(server, "qa_probe")
+
