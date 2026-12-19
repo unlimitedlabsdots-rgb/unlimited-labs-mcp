@@ -20,7 +20,14 @@ class DropboxAdapter:
         return self.call("files/search_v2", {"query": query, "options": {"path": path, "max_results": 100}})
     def metadata(self, path: str): return self.call("files/get_metadata", {"path": path})
     def revisions(self, path: str): return self.call("files/list_revisions", {"path": path, "limit": 100})
-    def shared_link(self, path: str): return self.call("sharing/create_shared_link_with_settings", {"path": path})
+    def shared_link(self, path: str):
+        """Create a link that grants no new audience; existing file permissions still apply."""
+        settings = {
+            "audience": {".tag": "no_one"},
+            "access": {".tag": "viewer"},
+            "allow_download": False,
+        }
+        return self.call("sharing/create_shared_link_with_settings", {"path": path, "settings": settings})
     def create_folder(self, path: str): return self.call("files/create_folder_v2", {"path": path, "autorename": False})
     def create_text(self, path: str, content: str):
         h = {**self._headers(), "Dropbox-API-Arg": __import__('json').dumps({"path": path, "mode": "add", "autorename": False, "mute": False}), "Content-Type": "application/octet-stream"}
