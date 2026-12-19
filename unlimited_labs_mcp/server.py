@@ -57,12 +57,6 @@ def apk_reconstruction_gate(source_available: bool, source_path: str | None = No
     return result(source_available=source_available, source_path=source_path, allowed=allowed, blocked=blocked, reason="La APK compilada no permite reconstruir de forma fiable el proyecto fuente." if blocked else "Hay fuente declarada; validar identidad y reproducibilidad antes de mutar.")
 
 @mcp.tool()
-def qa_probe(command: list[str], cwd: str | None = None, destructive: bool = False) -> dict[str, Any]:
-    """Ejecuta una prueba explícita y acotada; no ejecuta comandos destructivos por defecto."""
-    if destructive: raise ValueError("Las pruebas destructivas requieren un flujo de aprobación separado")
-    out=run_probe(command,cwd); out["truth_status"]="probado" if out.get("returncode")==0 else "detectado"; audit_event({"tool":"qa_probe","command":command,"status":out["truth_status"]}); return result(probe=out)
-
-@mcp.tool()
 def media_route(durable_state: str, user_requested_premiere: bool = False) -> dict[str, Any]:
     """Clasifica un trabajo media según el estado que debe sobrevivir; no promete control de Premiere sin runtime probado."""
     routes={"transcript":"T0","subtitle_or_mp4":"F1","generated_clip":"G1","manus_scene":"M1","premiere_project":"P1"}
