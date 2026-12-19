@@ -100,3 +100,22 @@ def test_dropbox_shared_link_uses_no_one_audience(monkeypatch):
     assert captured["payload"]["settings"]["audience"] == {".tag": "no_one"}
     assert captured["payload"]["settings"]["access"] == {".tag": "viewer"}
     assert captured["payload"]["settings"]["allow_download"] is False
+
+
+def test_dropbox_shared_links_is_read_only_inspection(monkeypatch):
+    from unlimited_labs_mcp.dropbox_adapter import DropboxAdapter
+    from unlimited_labs_mcp.server import dropbox_call
+
+    captured = {}
+    def fake_call(self, endpoint, payload):
+        captured["endpoint"] = endpoint
+        captured["payload"] = payload
+        return {"links": [], "has_more": False}
+
+    monkeypatch.setattr(DropboxAdapter, "call", fake_call)
+    result = dropbox_call("shared_links", "/private/report.txt")
+
+    assert result["ok"] is True
+    assert result["data"] == {"links": [], "has_more": False}
+    assert captured["endpoint"] == "sharing/list_shared_links"
+    assert captured["payload"] == {"path": "/private/report.txt", "direct_only": True}
