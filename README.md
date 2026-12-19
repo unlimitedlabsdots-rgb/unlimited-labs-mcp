@@ -31,7 +31,7 @@ En un host MCP por stdio, configura el comando con el entorno anterior. Para ins
 
 `system_capabilities`, `project_inventory`, `project_snapshot`, `verify_hash`, `apk_static_audit`, `apk_reconstruction_gate`, `media_route`, `tts_job_spec`, `skill_validate`, `continuous_improvement_check` y `dropbox_call`.
 
-La herramienta pública `qa_probe` fue retirada: no se expone ejecución de comandos arbitrarios controlados por el cliente MCP. `run_probe` permanece como helper interno para el validador fijo `skill_validate`; no debe reutilizarse como herramienta pública.
+La herramienta pública `qa_probe` fue retirada: no se expone ejecución de comandos arbitrarios controlados por el cliente MCP. `skill_validate` ejecuta únicamente el validador fijo mediante `sys.executable -I`, desde el directorio del validador, con un entorno mínimo sin tokens del servidor ni `PYTHONPATH` heredado y un timeout de 30 segundos. No se expone ejecución de comandos arbitrarios; el helper anterior `run_probe` ya no participa en esta ruta.
 
 ## Pruebas multimedia
 

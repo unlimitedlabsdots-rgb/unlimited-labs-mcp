@@ -1,9 +1,9 @@
 from __future__ import annotations
-import json, os, re, subprocess
+import json, os, re, subprocess, sys
 from pathlib import Path
 from typing import Any
 from mcp.server.mcpserver import MCPServer
-from .core import audit_event, manifest, safe_path, sha256_file, write_json, run_probe, STATUSES, workspace_root
+from .core import audit_event, manifest, safe_path, sha256_file, write_json, STATUSES, workspace_root
 from .dropbox_adapter import DropboxAdapter
 
 mcp = MCPServer("Unlimited LABS MCP", version="0.1.0")
@@ -71,12 +71,50 @@ def tts_job_spec(script: str, language_code: str = "es-ES", voice_name: str = "C
     jobs=[{"language_code":language_code,"voice_name":voice_name,"turns":[{"text":c,"style":style or None}]} for c in chunks]
     return result(jobs=jobs, chunks=len(jobs), checks={"verbatim_text":True,"no_speaker_labels":True,"max_chars_per_call":6000,"requires_voice_catalog_check":True})
 
+SKILL_VALIDATOR_PATH = Path("/home/ubuntu/skills/skill-creator/scripts/quick_validate.py")
+SKILL_VALIDATOR_TIMEOUT = 30
+SKILL_VALIDATOR_ENV = {
+    "PATH": os.defpath,
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "PYTHONNOUSERSITE": "1",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONIOENCODING": "utf-8",
+}
+
+def run_skill_validator(skill_path: Path, validator: Path | None = None) -> dict[str, Any]:
+    """Run only the fixed validator with an isolated interpreter and minimal environment."""
+    validator_path = (validator or SKILL_VALIDATOR_PATH).resolve()
+    command = [sys.executable, "-I", str(validator_path), "--path", str(skill_path)]
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=str(validator_path.parent),
+            env=dict(SKILL_VALIDATOR_ENV),
+            text=True,
+            capture_output=True,
+            timeout=SKILL_VALIDATOR_TIMEOUT,
+            check=False,
+        )
+        return {
+            "command": command,
+            "returncode": completed.returncode,
+            "stdout": completed.stdout[-8000:],
+            "stderr": completed.stderr[-8000:],
+        }
+    except FileNotFoundError:
+        return {"command": command, "returncode": None, "error": "not_found"}
+    except subprocess.TimeoutExpired:
+        return {"command": command, "returncode": None, "error": "timeout"}
+
 @mcp.tool()
 def skill_validate(skill_path: str) -> dict[str, Any]:
     """Valida una skill con el validador oficial si está instalado y devuelve evidencia."""
-    p=safe_path(skill_path); validator=Path("/home/ubuntu/skills/skill-creator/scripts/quick_validate.py")
-    if not validator.exists(): return result(valid=False, error="validator_not_found")
-    out=run_probe(["python3",str(validator),"--path",str(p)]); return result(valid=out.get("returncode")==0, probe=out)
+    p = safe_path(skill_path)
+    if not SKILL_VALIDATOR_PATH.is_file():
+        return result(valid=False, error="validator_not_found")
+    out = run_skill_validator(p)
+    return result(valid=out.get("returncode") == 0, probe=out)
 
 @mcp.tool()
 def continuous_improvement_check(project_path: str) -> dict[str, Any]:

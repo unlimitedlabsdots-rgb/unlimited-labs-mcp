@@ -25,3 +25,48 @@ def test_public_qa_probe_is_not_exposed():
     import unlimited_labs_mcp.server as server
     assert not hasattr(server, "qa_probe")
 
+
+def test_skill_validator_uses_isolated_interpreter_and_minimal_environment(tmp_path, monkeypatch):
+    import json
+    import sys
+    import unlimited_labs_mcp.server as server
+
+    validator_dir = tmp_path / "validator"
+    validator_dir.mkdir()
+    validator = validator_dir / "quick_validate.py"
+    validator.write_text(
+        "import json, os, sys\n"
+        "print(json.dumps({'isolated': sys.flags.isolated, 'cwd': os.getcwd(), "
+        "'env': dict(os.environ), 'args': sys.argv[1:]}))\n",
+        encoding="utf-8",
+    )
+    skill = tmp_path / "skill"
+    skill.mkdir()
+    monkeypatch.setattr(server, "SKILL_VALIDATOR_PATH", validator)
+    monkeypatch.setattr(server, "SKILL_VALIDATOR_TIMEOUT", 5)
+    monkeypatch.setenv("UNLIMITED_LABS_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("DROPBOX_ACCESS_TOKEN", "must-not-leak")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "must-not-leak")
+    monkeypatch.setenv("PYTHONPATH", "/attacker-controlled")
+
+    probe = server.run_skill_validator(skill, validator)
+    assert probe["returncode"] == 0, probe
+    payload = json.loads(probe["stdout"])
+    assert payload["isolated"] == 1
+    assert payload["cwd"] == str(validator_dir)
+    assert payload["args"] == ["--path", str(skill)]
+    assert "DROPBOX_ACCESS_TOKEN" not in payload["env"]
+    assert "AWS_SECRET_ACCESS_KEY" not in payload["env"]
+    assert "PYTHONPATH" not in payload["env"]
+    assert payload["env"]["PYTHONNOUSERSITE"] == "1"
+
+
+def test_skill_validator_timeout_is_reported(tmp_path, monkeypatch):
+    import unlimited_labs_mcp.server as server
+
+    validator = tmp_path / "slow_validator.py"
+    validator.write_text("import time; time.sleep(2)\n", encoding="utf-8")
+    monkeypatch.setattr(server, "SKILL_VALIDATOR_TIMEOUT", 0.05)
+    probe = server.run_skill_validator(tmp_path, validator)
+    assert probe["returncode"] is None
+    assert probe["error"] == "timeout"
