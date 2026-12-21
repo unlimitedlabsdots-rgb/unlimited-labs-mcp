@@ -3,11 +3,12 @@
 Version 0.1.0 · research branch · synthetic data only · no production deployment.
 
 ## Scope
-A deterministic append-only JSONL event chain, Merkle inclusion proofs, signed checkpoint analogue using HMAC-SHA256, checkpoint chaining and offline prefix-consistency check. Standard library only.
+A deterministic append-only JSONL event chain, Merkle inclusion proofs, checkpoint authentication using HMAC-SHA256, checkpoint chaining and offline prefix comparison. Standard library implementation; tests run with pytest.
 
 ## Run
 ```bash
-python -m unittest -v
+python -m pip install pytest
+python -m pytest -q research/colmena-transparency
 ```
 
 ## Security boundaries
