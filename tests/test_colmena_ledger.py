@@ -72,3 +72,36 @@ def test_event_history_is_ordered_and_append_only(tmp_path):
     events = l.events("M-1")
     assert [e["event"] for e in events] == ["CREATED", "CLAIMED", "SUBMITTED"]
     assert [e["seq"] for e in events] == sorted(e["seq"] for e in events)
+
+def test_same_worker_reclaim_invalidates_old_fencing_token(tmp_path):
+    l = setup_ledger(tmp_path)
+    old = l.claim("M-1", "worker-A", 2, now=101)
+    new = l.claim("M-1", "worker-A", 10, now=104)
+    assert new["fence"] > old["fence"]
+    with pytest.raises(ColmenaError, match="stale fencing token"):
+        l.submit("M-1", "worker-A", old["fence"], "old-effect", HASH, {"test": "PASS"}, now=105)
+
+def test_idempotency_key_is_global_across_missions(tmp_path):
+    l = setup_ledger(tmp_path)
+    l.create("M-2", {"goal": "second fixture"}, "coordinator", now=100)
+    c1 = l.claim("M-1", "worker-A", 30, now=101)
+    c2 = l.claim("M-2", "worker-B", 30, now=101)
+    l.submit("M-1", "worker-A", c1["fence"], "shared-effect-key", HASH, {"test": "PASS"}, now=102)
+    with pytest.raises(ColmenaError, match="duplicate idempotency key"):
+        l.submit("M-2", "worker-B", c2["fence"], "shared-effect-key", HASH, {"test": "PASS"}, now=102)
+
+def test_concurrent_claims_serialize_to_one_winner(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    l = setup_ledger(tmp_path)
+    barrier = Barrier(2)
+    def attempt(worker):
+        barrier.wait()
+        try:
+            return ("CLAIMED", l.claim("M-1", worker, 30, now=101)["worker"])
+        except ColmenaError:
+            return ("DENIED", worker)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(attempt, ["worker-A", "worker-B"]))
+    assert sum(status == "CLAIMED" for status, _ in results) == 1
+    assert sum(status == "DENIED" for status, _ in results) == 1
