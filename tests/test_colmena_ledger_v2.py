@@ -123,6 +123,20 @@ def test_event_chain_and_sqlite_integrity(tmp_path):
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             db.execute("UPDATE events SET event='ALTERED' WHERE seq=1")
 
+def test_concurrent_duplicate_submission_has_one_apply(tmp_path):
+    l, e = setup(tmp_path)
+    barrier = Barrier(20)
+    def worker(i):
+        barrier.wait()
+        return execute(l, e)
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        results = list(pool.map(worker, range(20)))
+    assert sum(r["status"] == "APPLIED" for r in results) == 1
+    assert sum(r["status"] == "RECONCILED" for r in results) == 19
+    assert len({r["receipt_hash"] for r in results}) == 1
+    assert l.counts("TENANT-A", "MISSION-1") == {"receipts": 1, "outbox": 1}
+
+
 def _process_execute(path, barrier, output):
     ledger = Ledger(path, signing_key=KEY)
     barrier.wait()
