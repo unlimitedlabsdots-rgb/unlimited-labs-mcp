@@ -253,23 +253,46 @@ class Ledger:
     def _make_receipt(self, tenant_id: str, mission_id: str, task_id: str,
                       actor: str, idempotency_key: str, nonce: str, payload_hash: str,
                       epoch: int, result: str, seq: int, created_ns: int) -> tuple[str, str | None, str]:
-        receipt = {"tenant_id": tenant_id, "mission_id": mission_id, "task_id": task_id,
-                   "actor": actor, "idempotency_key": idempotency_key, "nonce": nonce,
+        receipt = {"receipt_version": 1, "hash_algorithm": "sha256",
+                   "serialization": "canonical-json-v1", "tenant_id": tenant_id,
+                   "mission_id": mission_id, "task_id": task_id, "actor": actor,
+                   "idempotency_key": idempotency_key, "nonce": nonce,
                    "payload_hash": payload_hash, "epoch": epoch, "result": result,
                    "seq": seq, "created_ns": created_ns}
         receipt_json = self._canonical(receipt)
-        receipt_hash = hashlib.sha256(receipt_json.encode()).hexdigest()
-        mac = hmac.new(self.signing_key, receipt_hash.encode(), hashlib.sha256).hexdigest() if self.signing_key else None
+        receipt_hash = hashlib.sha256(b"COLMENA-RECEIPT-V1\\0" + receipt_json.encode()).hexdigest()
+        mac = hmac.new(self.signing_key, b"COLMENA-RECEIPT-MAC-V1\\0" + receipt_hash.encode(), hashlib.sha256).hexdigest() if self.signing_key else None
         return receipt_json, mac, receipt_hash
 
     def verify_receipt(self, receipt_json: str, receipt_hash: str, receipt_mac: str | None) -> bool:
-        actual = hashlib.sha256(receipt_json.encode()).hexdigest()
+        try:
+            receipt = json.loads(receipt_json)
+            required = {"receipt_version", "hash_algorithm", "serialization", "tenant_id",
+                        "mission_id", "task_id", "actor", "idempotency_key", "nonce",
+                        "payload_hash", "epoch", "result", "seq", "created_ns"}
+            if not isinstance(receipt, dict) or set(receipt) != required:
+                return False
+            if receipt["receipt_version"] != 1 or receipt["hash_algorithm"] != "sha256":
+                return False
+            if receipt["serialization"] != "canonical-json-v1":
+                return False
+            payload_hash = receipt["payload_hash"]
+            if not isinstance(payload_hash, str) or len(payload_hash) != 64 or any(c not in "0123456789abcdef" for c in payload_hash):
+                return False
+            for field in ("epoch", "seq", "created_ns"):
+                if isinstance(receipt[field], bool) or not isinstance(receipt[field], int) or receipt[field] < 1:
+                    return False
+            if self._canonical(receipt) != receipt_json:
+                return False
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return False
+        actual = hashlib.sha256(b"COLMENA-RECEIPT-V1\\0" + receipt_json.encode()).hexdigest()
         if not hmac.compare_digest(actual, receipt_hash):
             return False
         if self.signing_key is not None:
             if receipt_mac is None:
                 return False
-            expected = hmac.new(self.signing_key, receipt_hash.encode(), hashlib.sha256).hexdigest()
+            expected = hmac.new(self.signing_key, b"COLMENA-RECEIPT-MAC-V1\\0" + receipt_hash.encode(), hashlib.sha256).hexdigest()
             return hmac.compare_digest(expected, receipt_mac)
         return receipt_mac is None
 
