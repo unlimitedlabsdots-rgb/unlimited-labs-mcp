@@ -54,11 +54,12 @@ class Ledger:
         previous = db.execute("SELECT event_hash FROM events ORDER BY seq DESC LIMIT 1").fetchone()
         prev_hash = previous["event_hash"] if previous else "0" * 64
         detail_json = json.dumps(detail, sort_keys=True, separators=(",", ":"))
+        event_time = float(now)
         payload = json.dumps({"mission_id": mission_id, "event": event, "principal": principal,
-                              "at": now, "detail_json": detail_json}, sort_keys=True, separators=(",", ":"))
+                              "at": event_time, "detail_json": detail_json}, sort_keys=True, separators=(",", ":"))
         event_hash = hashlib.sha256((prev_hash + payload).encode()).hexdigest()
         db.execute("INSERT INTO events(mission_id,event,principal,at,detail_json,prev_hash,event_hash) VALUES(?,?,?,?,?,?,?)",
-                   (mission_id, event, principal, now, detail_json, prev_hash, event_hash))
+                   (mission_id, event, principal, event_time, detail_json, prev_hash, event_hash))
 
     def create(self, mission_id: str, specification: dict[str, Any], principal: str, now=None):
         principal = self._principal(principal)
