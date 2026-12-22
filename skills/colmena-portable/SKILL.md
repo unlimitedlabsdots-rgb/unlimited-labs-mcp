@@ -38,7 +38,7 @@ Each mission record MUST include: mission_id, objective, acceptance tests, sourc
 - A claim is a time-bounded lease, not ownership. Reclaim only after expiry and increment a monotonically increasing fencing token.
 - Every mutating effect must have a stable idempotency key. A repeated key must not repeat the effect.
 - A stale worker, expired lease, revoked mission, or mismatched fencing token must be rejected before the effect.
-- Record events append-only. Corrections are new events, not silent edits to history.
+- Record events append-only with database guards and a chained SHA-256 digest. Verify the chain after recovery; corrections are new events, not silent edits to history. This detects tampering but is not a signature and does not protect against a privileged actor who can rewrite the database and recompute the chain.
 - Producer and reviewer must be distinct authenticated principals. If the host cannot establish distinct principals, independent review is NOT_VERIFIED.
 - Dropbox is evidence storage, not a transactional shared queue or lock service. Use a transactional coordinator for concurrent claims.
 
@@ -51,7 +51,7 @@ mission_id | executor/runtime | state | source+revision | artifact path+sha256 |
 Use these states exactly: VERIFIED_IN_DROPBOX, TESTED_LOCALLY, PARTIAL, BLOCKED, NOT_EXECUTED. VERIFIED_IN_DROPBOX requires reopening the exact artifact from Dropbox and verifying its hash and acceptance tests. TESTED_LOCALLY is not a Dropbox delivery.
 
 ## Reference implementation
-colmena_ledger.py is a standard-library SQLite reference for mission state, leases, fencing tokens, idempotency keys, append-only events, revocation, and independent review. It is not a production distributed lock service. Authentication, authorization, tenant isolation, signed receipts, backup/restore, key management, and cross-runtime interoperability must be supplied and tested by the host adapter before production use.
+colmena_ledger.py is a standard-library SQLite reference for mission state, leases, fencing tokens, idempotency keys, append-only hash-chained events, revocation, and independent review. It is not a production distributed lock service. Authentication, authorization, tenant isolation, signed receipts, backup/restore, key management, and cross-runtime interoperability must be supplied and tested by the host adapter before production use.
 
 Run the isolated tests with:
 
