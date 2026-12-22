@@ -255,3 +255,37 @@ def test_expired_lease_still_cannot_create_new_effect(tmp_path):
     l, e = setup(tmp_path)
     with pytest.raises(LedgerError, match="lease expired"):
         execute(l, e, task_id="TASK-NEW", idempotency_key="KEY-NEW", nonce="NONCE-NEW", now=132)
+
+def test_receipt_canonical_json_prevents_delimiter_ambiguity():
+    left = Ledger._canonical({"tenant": "T1", "mission": "M1", "actor": "A|B", "task": "C"})
+    right = Ledger._canonical({"tenant": "T1", "mission": "M1", "actor": "A", "task": "B|C"})
+    assert left != right
+    assert hashlib.sha256(left.encode()).digest() != hashlib.sha256(right.encode()).digest()
+
+def test_receipt_binds_version_algorithm_and_serialization(tmp_path):
+    l, e = setup(tmp_path)
+    execute(l, e)
+    import json
+    receipt = l.receipt("TENANT-A", "MISSION-1", "TASK-1")
+    parsed = json.loads(receipt["receipt_json"])
+    assert parsed["receipt_version"] == 1
+    assert parsed["hash_algorithm"] == "sha256"
+    assert parsed["serialization"] == "canonical-json-v1"
+    assert receipt["valid"] is True
+
+def test_receipt_verifier_rejects_bad_payload_hash_and_unknown_version(tmp_path):
+    l, e = setup(tmp_path)
+    receipt = {"receipt_version": 1, "hash_algorithm": "sha256", "serialization": "canonical-json-v1",
+               "tenant_id": "TENANT-A", "mission_id": "MISSION-1", "task_id": "TASK-X",
+               "actor": "agent-A", "idempotency_key": "KEY-X", "nonce": "NONCE-X",
+               "payload_hash": "not-a-sha256", "epoch": 1, "result": "fixture", "seq": 1, "created_ns": 1}
+    encoded = l._canonical(receipt)
+    digest = hashlib.sha256(b"COLMENA-RECEIPT-V1\\0" + encoded.encode()).hexdigest()
+    mac = __import__("hmac").new(KEY, b"COLMENA-RECEIPT-MAC-V1\\0" + digest.encode(), hashlib.sha256).hexdigest()
+    assert l.verify_receipt(encoded, digest, mac) is False
+    receipt["payload_hash"] = hashlib.sha256(b"x").hexdigest()
+    receipt["receipt_version"] = 2
+    encoded = l._canonical(receipt)
+    digest = hashlib.sha256(b"COLMENA-RECEIPT-V1\\0" + encoded.encode()).hexdigest()
+    mac = __import__("hmac").new(KEY, b"COLMENA-RECEIPT-MAC-V1\\0" + digest.encode(), hashlib.sha256).hexdigest()
+    assert l.verify_receipt(encoded, digest, mac) is False
