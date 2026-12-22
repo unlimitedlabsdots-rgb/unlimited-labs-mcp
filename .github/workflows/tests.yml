@@ -25,8 +25,13 @@ jobs:
         run: |
           python -c "import zipfile; zipfile.ZipFile('skills/colmena-portable/colmena-portable-sqlite-v0.2.1.zip').extractall('/tmp/colmena-v021')"
           PYTHONPATH=/tmp/colmena-v021 python -m pytest -q /tmp/colmena-v021/test_colmena_ledger_v2.py
-      - name: Test COLMENA portable SQLite v0.2.2
-        run: |
-          python -c "import zipfile; zipfile.ZipFile('skills/colmena-portable/colmena-portable-sqlite-v0.2.2.zip').extractall('/tmp/colmena-v022')"
-          PYTHONPATH=/tmp/colmena-v022 python -m pytest -q /tmp/colmena-v022/test_colmena_ledger_v2.py
+      - name: Test COLMENA portable SQLite v0.2.2 source
+        run: PYTHONPATH=skills/colmena-portable python -m pytest -q tests/test_colmena_ledger_v2.py
+      - name: Package COLMENA portable SQLite v0.2.2
+        run: zip -9 -j /tmp/colmena-portable-sqlite-v0.2.2.zip skills/colmena-portable/README.md skills/colmena-portable/colmena_ledger_v2.py tests/test_colmena_ledger_v2.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: colmena-portable-sqlite-v0.2.2
+          path: /tmp/colmena-portable-sqlite-v0.2.2.zip
+          retention-days: 30
       - run: python scripts/continuity_check.py
