@@ -72,6 +72,7 @@ def test_event_history_is_ordered_and_append_only(tmp_path):
     events = l.events("M-1")
     assert [e["event"] for e in events] == ["CREATED", "CLAIMED", "SUBMITTED"]
     assert [e["seq"] for e in events] == sorted(e["seq"] for e in events)
+    assert l.verify_events()["valid"] is True
 
 def test_same_worker_reclaim_invalidates_old_fencing_token(tmp_path):
     l = setup_ledger(tmp_path)
@@ -105,3 +106,24 @@ def test_concurrent_claims_serialize_to_one_winner(tmp_path):
         results = list(pool.map(attempt, ["worker-A", "worker-B"]))
     assert sum(status == "CLAIMED" for status, _ in results) == 1
     assert sum(status == "DENIED" for status, _ in results) == 1
+
+def test_event_hash_chain_detects_database_tampering(tmp_path):
+    import sqlite3
+    l = setup_ledger(tmp_path)
+    l.claim("M-1", "worker-A", 30, now=101)
+    assert l.verify_events()["valid"] is True
+    with sqlite3.connect(l.path) as db:
+        db.execute("DROP TRIGGER events_no_update")
+        db.execute("UPDATE events SET detail_json='{}' WHERE seq=1")
+    result = l.verify_events()
+    assert result["valid"] is False
+    assert result["bad_sequence"] == 1
+
+def test_event_log_rejects_normal_update_and_delete(tmp_path):
+    import sqlite3
+    l = setup_ledger(tmp_path)
+    with sqlite3.connect(l.path) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("UPDATE events SET event='ALTERED' WHERE seq=1")
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            db.execute("DELETE FROM events WHERE seq=1")
