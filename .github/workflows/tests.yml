@@ -25,4 +25,8 @@ jobs:
         run: |
           python -c "import zipfile; zipfile.ZipFile('skills/colmena-portable/colmena-portable-sqlite-v0.2.1.zip').extractall('/tmp/colmena-v021')"
           PYTHONPATH=/tmp/colmena-v021 python -m pytest -q /tmp/colmena-v021/test_colmena_ledger_v2.py
+      - name: Test COLMENA portable SQLite v0.2.2
+        run: |
+          python -c "import zipfile; zipfile.ZipFile('skills/colmena-portable/colmena-portable-sqlite-v0.2.2.zip').extractall('/tmp/colmena-v022')"
+          PYTHONPATH=/tmp/colmena-v022 python -m pytest -q /tmp/colmena-v022/test_colmena_ledger_v2.py
       - run: python scripts/continuity_check.py
