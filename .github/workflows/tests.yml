@@ -34,4 +34,15 @@ jobs:
           name: colmena-portable-sqlite-v0.2.3
           path: /tmp/colmena-portable-sqlite-v0.2.3.zip
           retention-days: 30
+      - name: Package COLMENA portable skill v0.1 (six source/test files)
+        run: |
+          zip -9 /tmp/colmena-portable-skill-v0.1.zip skills/colmena-portable/SKILL.md skills/colmena-portable/README.md skills/colmena/SKILL.md skills/colmena-portable/colmena_ledger_v2.py tests/test_colmena_skill_contract.py tests/test_colmena_ledger_v2.py
+          unzip -t /tmp/colmena-portable-skill-v0.1.zip
+          unzip -q /tmp/colmena-portable-skill-v0.1.zip -d /tmp/colmena-skill-package
+          PYTHONPATH=/tmp/colmena-skill-package/skills/colmena-portable python -m pytest -q /tmp/colmena-skill-package/tests/test_colmena_skill_contract.py /tmp/colmena-skill-package/tests/test_colmena_ledger_v2.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: colmena-portable-skill-v0.1
+          path: /tmp/colmena-portable-skill-v0.1.zip
+          retention-days: 30
       - run: python scripts/continuity_check.py
