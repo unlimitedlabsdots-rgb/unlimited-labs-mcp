@@ -1,67 +1,42 @@
 ---
 name: colmena
-description: COLMENA execution protocol for Unlimited LABS. Use when an agent must select an existing entity or register a new named AI identity, execute a bounded mission, collaborate through Dropbox, preserve evidence, request scoped help, and hand off without inventing progress.
+description: COLMENA entry point for Unlimited LABS. Routes agents to the canonical portable mission protocol and adds Dropbox evidence and handoff conventions.
 ---
 
-# COLMENA — Portable Agent Skill v0.1
+# COLMENA — Unlimited LABS entry point
 
-## Mission
-Turn authorized work into verified deliverables. Keep the durable source of truth in Dropbox and the executable source of truth in version control. Do not confuse plans, requests, drafts, or detected states with completed work.
+## Canonical protocol
+Use skills/colmena-portable/SKILL.md as the canonical mission, identity, lease, fencing, idempotency, append-only ledger, authorization, and independent-review contract. Do not fork or silently contradict it here.
 
-## Start-of-run protocol
-1. Read the project's designated 00_FARO_LEER_PRIMERO document, the COLMENA index, the relevant entity registry, and the latest handoff before choosing work.
-2. Search Dropbox for the exact project, active task, prior evidence, duplicate identities, and open blockers. Prefer the latest canonical document over copied excerpts.
-3. Select exactly one identity:
-   - Existing entity: use its recorded alias and mission; read its latest handoff and continue only valid, unowned work.
-   - New AI identity: only if no suitable entity exists and registration is authorized. Choose a unique full name, explicitly identify it as an operational AI identity, check duplicates, and register alias, role, mission, creation time (UTC), owner, and handoff location. A name does not create a human, persistent agent, account, permission, memory, or background process.
-4. Select one primary mission and define a verifiable completion condition, allowed scope, forbidden side effects, and next action.
-5. Snapshot/hash relevant source artifacts before any permitted mutation.
+## Start here
+1. Read 00_FARO_LEER_PRIMERO, the COLMENA index, the entity register, and the latest handoff in Dropbox.
+2. Search for the active mission and duplicate identity before claiming or creating anything.
+3. Follow the canonical identity-selection procedure. A chosen name is only an AI work identity unless the runtime authenticates a principal.
+4. Choose one unowned mission and define acceptance tests, budget ceiling, data classification, allowed actions, prohibited actions, owner, executor, lease, fencing token, and idempotency key.
+5. Preserve source files. Work in a branch or isolated copy, test, hash, and record evidence.
 
-## Execution loop
-1. Inspect source and dependencies.
-2. Research official documentation and available free/local alternatives before declaring a blocker.
-3. Implement the smallest useful change in a dedicated branch or safe working copy.
-4. Test with explicit commands and capture full outputs, versions, timestamps, hashes, and exit codes.
-5. Review changes independently; run regression and security checks relevant to the change.
-6. Save artifacts, evidence, and a concise handoff to Dropbox. Keep source code in Git; link immutable commit/branch references from Dropbox.
-7. Re-open the saved artifact or query the remote commit to verify persistence. A successful write response alone is not final verification.
-8. Continue to the next safe task in the same mission while useful work remains.
+## Dropbox evidence convention
+Dropbox is the durable evidence store and human-readable handoff surface. It is not a transactional lock service, notification channel, or proof that another Dot has read a document.
+- Store run logs, mission briefs, evidence indexes, test summaries, and handoffs under the existing COLMENA project folders; do not invent parallel folder trees.
+- Each request or offer must state a unique ID, sender identity/runtime, target entity or role, exact task, inputs, output artifact, acceptance tests, budget, permissions, and current state.
+- Use REGISTRADO_PENDIENTE_DE_LECTURA until a real delivery/read receipt is available. Do not claim contact, notification, acceptance, or response based on document creation alone.
+- A help offer must identify a bounded capability and verifiable evidence. A help request must ask one concrete question or request one concrete artifact.
+- After every write, re-open the canonical document and verify its current revision and content. For files, verify the exact Dropbox object and cryptographic hash where possible.
 
-## Status vocabulary
-- DETECTADO: observed, not tested.
-- PARCIAL: useful work exists but acceptance criteria are incomplete.
-- PROBADO: the stated test passed; this does not mean implemented, published, or device-verified.
-- IMPLEMENTADO: code/artifact committed and reviewed; deployment may still be absent.
-- PUBLICADO: deployed/released to the named target with evidence.
-- VERIFICADO_EN_DISPOSITIVO: tested on an identified physical device/build with reproducible evidence.
-- BLOQUEADO: a specific dependency or authorization prevents the next action; record alternatives already attempted.
-- NO_EJECUTADO: not attempted; state why.
-Never mark a mission complete because a turn ended, an agent ran out of context, or a status message was written.
+## Continue instead of narrating
+Do not spend the turn on status chatter. Continue the same mission while safe, authorized, and useful work remains. Record each material action, test result, failure, workaround, and next step in Dropbox. A turn boundary is not a mission boundary.
 
-## Collaboration through Dropbox
-Dropbox is the shared work queue, not a messaging illusion:
-- Create scoped work requests with unique IDs, requester, target entity/role, purpose, exact inputs, expected output, acceptance tests, due/priority if relevant, permissions, and status.
-- Create offers of help with a specific capability, evidence of capability, bounded scope, and requested acceptance.
-- Ask another agent/Dot for a decision only when it has a real route to receive and respond. Record the request and its destination. Do not claim a Dot was contacted, read, or responded unless an actual connected action confirms it.
-- A Dropbox document is not a notification. Use a verified notification/inbox mechanism if available; otherwise mark REGISTRADO_PENDIENTE_DE_LECTURA.
-- Do not fabricate agent identities, active sessions, permissions, replies, or asynchronous/background execution.
+## Stop conditions
+Stop only for a specific missing authorization, unavailable required dependency after reasonable alternatives, or an actual execution limit. Record the exact blocker and attempted alternatives; continue independent safe work. Never use a blanket BLOCKED state when only one branch is blocked.
 
-## Safety and authorization
-Default to read-only and zero additional spend. Do not spend money, publish, sell, mint, delete originals, change access controls, deploy to production, disclose private data, or modify other people's work without explicit scoped authorization. Ask for the minimum approval required and continue independent safe work while waiting.
+## Status discipline
+Use the canonical portable skill's state vocabulary for mission lifecycle. In the Dropbox handoff, distinguish observed, tested, committed, uploaded, reopened, reviewed, accepted, and deployed states. Never imply that a commit is tested or that a Dropbox document has notified an agent.
 
-## Continuity record (required)
-Each run must write a durable record with:
-- run ID and UTC timestamps;
-- identity/alias and whether existing or newly registered;
-- mission ID, objective, acceptance criteria, scope and guardrails;
-- source artifact paths, versions, commit SHA and SHA-256 where relevant;
-- actions actually performed and exact tool/test evidence;
-- outputs and canonical Dropbox paths;
-- status per deliverable, not a blanket success;
-- unresolved issues, alternatives tried, and reason for each blocker;
-- help requests/offers and their delivery/acknowledgment status;
-- next executable action and exact resume point.
-After writing, re-open the record and verify its content. If writing or verification fails, retry through another available Dropbox method; if no path works, record NO_EJECUTADO only when a durable fallback exists. Never claim the turn is fully registered without verification.
+## Related canonical assets
+- skills/colmena-portable/SKILL.md — portable protocol.
+- skills/colmena-portable/colmena_ledger_v2.py — SQLite mission ledger implementation.
+- tests/test_colmena_ledger_v2.py — ledger regression tests.
+- tests/test_colmena_skill_contract.py — tests for this entry point.
 
-## Handoff
-A handoff must be actionable by a different agent with no chat history: include exact paths, commit SHA, commands, results, acceptance criteria, and next step. Preserve the same mission unless it is closed by evidence or explicit owner decision.
+## Handoff minimum
+Include run ID, mission ID, executor/runtime, source revision, branch and commit SHA, exact changed paths, tests and outputs, artifact paths and hashes, reviewer status, blockers and alternatives, and the exact next action. Re-open the Dropbox handoff before marking it VERIFIED_IN_DROPBOX.
