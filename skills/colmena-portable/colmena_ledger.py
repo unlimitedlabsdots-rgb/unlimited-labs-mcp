@@ -28,8 +28,13 @@ class Ledger:
                 CREATE TABLE IF NOT EXISTS events (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT, mission_id TEXT NOT NULL,
                     event TEXT NOT NULL, principal TEXT NOT NULL, at REAL NOT NULL,
-                    detail_json TEXT NOT NULL
+                    detail_json TEXT NOT NULL, prev_hash TEXT NOT NULL DEFAULT '',
+                    event_hash TEXT NOT NULL DEFAULT ''
                 );
+                CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events
+                    BEGIN SELECT RAISE(ABORT, 'append-only event log'); END;
+                CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events
+                    BEGIN SELECT RAISE(ABORT, 'append-only event log'); END;
             """)
 
     def _connect(self):
@@ -46,8 +51,14 @@ class Ledger:
 
     @staticmethod
     def _event(db, mission_id, event, principal, detail, now):
-        db.execute("INSERT INTO events(mission_id,event,principal,at,detail_json) VALUES(?,?,?,?,?)",
-                   (mission_id, event, principal, now, json.dumps(detail, sort_keys=True)))
+        previous = db.execute("SELECT event_hash FROM events ORDER BY seq DESC LIMIT 1").fetchone()
+        prev_hash = previous["event_hash"] if previous else "0" * 64
+        detail_json = json.dumps(detail, sort_keys=True, separators=(",", ":"))
+        payload = json.dumps({"mission_id": mission_id, "event": event, "principal": principal,
+                              "at": now, "detail_json": detail_json}, sort_keys=True, separators=(",", ":"))
+        event_hash = hashlib.sha256((prev_hash + payload).encode()).hexdigest()
+        db.execute("INSERT INTO events(mission_id,event,principal,at,detail_json,prev_hash,event_hash) VALUES(?,?,?,?,?,?,?)",
+                   (mission_id, event, principal, now, detail_json, prev_hash, event_hash))
 
     def create(self, mission_id: str, specification: dict[str, Any], principal: str, now=None):
         principal = self._principal(principal)
@@ -195,3 +206,19 @@ class Ledger:
         with self._connect() as db:
             rows = db.execute("SELECT * FROM events WHERE mission_id=? ORDER BY seq", (mission_id,)).fetchall()
             return [dict(row) for row in rows]
+
+    def verify_events(self) -> dict[str, Any]:
+        """Verify the global append-only hash chain; detect edits/reordering after the fact."""
+        with self._connect() as db:
+            rows = db.execute("SELECT * FROM events ORDER BY seq").fetchall()
+        previous = "0" * 64
+        for row in rows:
+            payload = json.dumps({"mission_id": row["mission_id"], "event": row["event"],
+                                  "principal": row["principal"], "at": row["at"],
+                                  "detail_json": row["detail_json"]},
+                                 sort_keys=True, separators=(",", ":"))
+            expected = hashlib.sha256((previous + payload).encode()).hexdigest()
+            if row["prev_hash"] != previous or row["event_hash"] != expected:
+                return {"valid": False, "bad_sequence": row["seq"], "events_checked": len(rows)}
+            previous = row["event_hash"]
+        return {"valid": True, "events_checked": len(rows), "head_hash": previous}
