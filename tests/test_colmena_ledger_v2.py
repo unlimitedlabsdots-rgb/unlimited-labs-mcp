@@ -2,6 +2,9 @@ import hashlib
 import multiprocessing
 import os
 import sqlite3
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parents[1] / "skills" / "colmena-portable"))
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import pytest
